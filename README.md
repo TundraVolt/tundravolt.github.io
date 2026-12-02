@@ -2,7 +2,7 @@
 
 Live site: **https://tundravolt.github.io**
 
-TundraVolt is the subscription version of the Tundaan family electricity app. Landlords sign up, add their units, enter submeter readings each month and send billing slips. Tenants get view-only logins.
+TundraVolt is an electric billing service for landlords with submeters. Landlords sign up, add their units, enter submeter readings each month and send billing slips. Tenants get view-only logins.
 
 It runs on **GitHub Pages** (website) and a **separate Supabase project** (database), not the family one.
 
