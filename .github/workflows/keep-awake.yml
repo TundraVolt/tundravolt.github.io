@@ -1,0 +1,30 @@
+# Keeps the free Supabase project from pausing (it pauses after 7 days with no activity).
+# Runs every 3 days. Before it works, add two repository secrets
+# (GitHub → Settings → Secrets and variables → Actions → New repository secret):
+#   SUPABASE_URL       e.g. https://xxxx.supabase.co
+#   SUPABASE_ANON_KEY  the anon / publishable key
+# Run it by hand anytime: Actions → "Keep Supabase awake" → Run workflow.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "23 2 */3 * *"   # every 3 days, 10:23 AM Philippine time
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ]; then echo "::warning::Add the SUPABASE_URL and SUPABASE_ANON_KEY secrets first."; exit 0; fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/plans?select=code&limit=1" -H "apikey: $SUPABASE_ANON_KEY")
+          echo "Supabase answered HTTP $code"
+          if [ "$code" -ge 500 ] || [ "$code" = "000" ]; then
+            echo "::error::Supabase did not answer. It may be paused. Open the Supabase dashboard and click Restore."
+            exit 1
+          fi

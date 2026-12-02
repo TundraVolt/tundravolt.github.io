@@ -1,0 +1,173 @@
+/* =====================================================================
+   TUNDRAVOLT SaaS — SUPER ADMIN pages (Ernie)
+   Overview · Payments · Landlords · Settings
+   ===================================================================== */
+const A = { landlords:[], payments:[], q:'', filter:'all' };
+
+async function loadAdmin(){
+  const [o,p] = await Promise.all([
+    sb.rpc('admin_overview'),
+    sb.from('payments').select('*').order('created_at',{ascending:false}).limit(500)
+  ]);
+  if(o.error) toast('Load error: '+o.error.message,'bad');
+  if(p.error) toast('Load error: '+p.error.message,'bad');
+  A.landlords=o.data||[]; A.payments=p.data||[];
+}
+const lName = id => A.landlords.find(l=>l.landlord_id===id)?.business_name || ('Landlord #'+id);
+const lStatus = l => l.is_disabled ? ['SUSPENDED','bad'] : !l.active ? ['EXPIRED','bad'] : l.plan==='free' ? ['FREE','muted'] : ['ACTIVE','ok'];
+
+function renderAdmin(){
+  const pending=A.payments.filter(p=>p.status==='pending').length;
+  const views={ home:viewAHome, payments:viewAPayments, landlords:viewALandlords, settings:viewASettings };
+  const nav=[['home','📊','Overview'],['payments','💸',pending?`Payments (${pending})`:'Payments'],['landlords','🏢','Landlords'],['settings','⚙️','Settings']];
+  app.innerHTML = shell((views[tab]||viewAHome)(), 'Super Admin · '+(me.full_name||me.username), nav);
+  if(tab==='landlords') drawLandlordList();
+  if(tab==='settings') bindASettings();
+}
+
+/* ---------- OVERVIEW ---------- */
+function viewAHome(){
+  const ls=A.landlords, approved=A.payments.filter(p=>p.status==='approved'), pend=A.payments.filter(p=>p.status==='pending');
+  const ym=thisMonth(), monthRev=sum(approved.filter(p=>(p.reviewed_at||p.created_at).slice(0,7)===ym),'amount');
+  const paidActive=ls.filter(l=>l.plan!=='free'&&l.active), expired=ls.filter(l=>l.plan!=='free'&&!l.active&&!l.is_disabled);
+  const soon=ls.filter(l=>l.plan!=='free'&&l.active&&daysLeft(l.expires_at)<=7).sort((a,b)=>new Date(a.expires_at)-new Date(b.expires_at));
+  const byPlan=S.plans.map(p=>[p, ls.filter(l=>l.plan===p.code).length]);
+  return `
+    ${pend.length?`<div class="banner warn"><div><b>💸 ${pend.length} GCash payment${pend.length>1?'s':''} to check</b></div><button class="btn sm" onclick="setTab('payments')">Review</button></div>`:''}
+    <div class="card hero"><small class="muted">Revenue this month (approved)</small><div class="big">${peso(monthRev)}</div>
+      <small class="muted">All time: <b>${peso(sum(approved,'amount'))}</b> · ${approved.length} payment(s)</small></div>
+    <div class="stats four">
+      <div><small>Landlords</small><b>${ls.length}</b></div><div><small>Paid & active</small><b class="ok">${paidActive.length}</b></div>
+      <div><small>Expired</small><b class="bad">${expired.length}</b></div><div><small>Units managed</small><b>${sum(ls,'units')}</b></div></div>
+    <div class="card"><h3>📦 By plan</h3>${byPlan.map(([p,n])=>`<div class="list-item"><span>${esc(p.name)} <small class="muted">(${p.unit_limit} units)</small></span><b>${n}</b></div>`).join('')}
+      <div class="list-item"><span class="muted">Tenant logins</span><b>${sum(ls,'tenants')}</b></div>
+      <div class="list-item"><span class="muted">Bills recorded</span><b>${sum(ls,'readings')}</b></div></div>
+    ${soon.length?`<div class="card"><h3>⏰ Ending within 7 days</h3>${soon.map(l=>`<div class="list-item"><div><b>${esc(l.business_name)}</b><br><small class="muted">@${esc(l.owner_username||'')} · ${esc(planOf(l.plan).name)}</small></div><small>${dateLabel(l.expires_at)}</small></div>`).join('')}</div>`:''}
+    <div class="card"><h3>🆕 Newest sign-ups</h3>${ls.slice(0,6).map(l=>`<div class="list-item"><div><b>${esc(l.business_name)}</b><br><small class="muted">@${esc(l.owner_username||'')} · ${esc(l.contact_phone||'')}</small></div><small class="muted">${dateLabel(l.created_at)}</small></div>`).join('') || '<p class="muted">No landlords yet.</p>'}</div>`;
+}
+
+/* ---------- PAYMENTS ---------- */
+function viewAPayments(){
+  const pend=A.payments.filter(p=>p.status==='pending'), done=A.payments.filter(p=>p.status!=='pending');
+  return `<h3 class="section-title">⏳ Waiting for approval (${pend.length})</h3>
+    ${pend.map(p=>`<div class="card"><div class="row between gap"><div><b>${esc(lName(p.landlord_id))}</b><br>
+        <small class="muted">${esc(planOf(p.plan).name)} · ${p.billing_cycle} · sent ${timeAgo(p.created_at)}</small></div><b class="amt">${peso(p.amount)}</b></div>
+      <div class="list-item"><span class="muted">GCash ref</span><b style="font-family:ui-monospace,monospace">${esc(p.gcash_ref)}</b></div>
+      <div class="list-item"><span class="muted">Sender</span><span>${esc(p.sender_name||'—')} ${p.sender_number?'· '+esc(p.sender_number):''}</span></div>
+      <small class="muted">Check your GCash history for this reference number and amount before approving.</small>
+      <div class="row gap" style="margin-top:10px"><button class="btn ok big" onclick="approvePay(${p.id})">✅ Approve</button><button class="btn danger" onclick="rejectPay(${p.id})">❌ Reject</button></div></div>`).join('')
+      || '<div class="card muted">Nothing to check. 🎉</div>'}
+    <h3 class="section-title">🧾 History</h3>
+    <div class="card scroll-x"><table class="tbl"><tr><th>Date</th><th>Landlord</th><th>Plan</th><th>Amount</th><th>Ref</th><th>Status</th></tr>
+      ${done.map(p=>`<tr><td>${dateLabel(p.created_at)}</td><td>${esc(lName(p.landlord_id))}</td><td>${esc(planOf(p.plan).name)} ${p.billing_cycle==='yearly'?'(yr)':'(mo)'}</td>
+        <td>${peso(p.amount)}</td><td>${esc(p.gcash_ref)}</td><td><span class="badge ${p.status==='approved'?'ok':'bad'}">${p.status.toUpperCase()}</span>${p.admin_note?`<br><small class="muted">${esc(p.admin_note)}</small>`:''}</td></tr>`).join('')
+        || '<tr><td colspan="6" class="muted">None yet.</td></tr>'}</table></div>`;
+}
+async function approvePay(id){
+  const p=A.payments.find(x=>x.id===id);
+  if(!confirm(`Approve ${peso(p.amount)} from ${lName(p.landlord_id)}?\n\nThis activates ${planOf(p.plan).name} for 1 ${p.billing_cycle==='yearly'?'year':'month'}.`)) return;
+  const { error } = await sb.rpc('approve_payment',{ p_id:id });
+  if(error) return toast(error.message,'bad');
+  toast('Approved ✓ Plan activated'); await loadAdmin(); render();
+}
+function rejectPay(id){
+  openModal(`<h3>❌ Reject payment</h3><form id="rjF" class="form">
+      <label>Reason (the landlord will see this)<input name="note" placeholder="e.g. Reference number not found in GCash"></label>
+      <button class="btn danger">Reject</button></form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
+  document.getElementById('rjF').onsubmit = async e=>{
+    e.preventDefault();
+    const { error } = await sb.rpc('reject_payment',{ p_id:id, p_note:e.target.note.value });
+    if(error) return toast(error.message,'bad');
+    closeModal(); toast('Rejected'); await loadAdmin(); render();
+  };
+}
+
+/* ---------- LANDLORDS ---------- */
+function viewALandlords(){
+  return `<div class="card"><div class="two">
+      <input placeholder="🔍 Search name, username, phone" value="${esc(A.q)}" oninput="A.q=this.value;drawLandlordList()">
+      <select onchange="A.filter=this.value;drawLandlordList()">
+        ${[['all','All'],['paid','Paid & active'],['free','Free'],['expired','Expired'],['suspended','Suspended']].map(([k,l])=>`<option value="${k}" ${A.filter===k?'selected':''}>${l}</option>`).join('')}
+      </select></div></div><div id="llist"></div>`;
+}
+function drawLandlordList(){
+  const box=document.getElementById('llist'); if(!box) return;
+  const q=A.q.trim().toLowerCase();
+  const list=A.landlords.filter(l=>{
+    const f = A.filter==='all' || (A.filter==='paid'&&l.plan!=='free'&&l.active) || (A.filter==='free'&&l.plan==='free')
+      || (A.filter==='expired'&&l.plan!=='free'&&!l.active&&!l.is_disabled) || (A.filter==='suspended'&&l.is_disabled);
+    return f && (!q || [l.business_name,l.owner_username,l.owner_name,l.contact_phone].some(x=>String(x||'').toLowerCase().includes(q)));
+  });
+  box.innerHTML = list.map(l=>{
+    const [st,cls]=lStatus(l), pl=planOf(l.plan);
+    return `<div class="card"><div class="row between gap"><div class="grow"><h3>${esc(l.business_name)}</h3>
+        <small class="muted">${esc(l.owner_name||'')} · @${esc(l.owner_username||'')}${l.contact_phone?' · '+esc(l.contact_phone):''}</small></div>
+        <span class="badge ${cls}">${st}</span></div>
+      <div class="stats four"><div><small>Plan</small><b>${esc(pl.name)}</b><small>${l.plan!=='free'?l.billing_cycle:''}</small></div>
+        <div><small>Expires</small><b>${l.plan==='free'?'—':dateLabel(l.expires_at)}</b></div>
+        <div><small>Units</small><b>${l.units} / ${pl.unit_limit}</b></div><div><small>Tenants · Bills</small><b>${l.tenants} · ${l.readings}</b></div></div>
+      <div class="row gap wrapf"><button class="btn sm" onclick="manageLandlord(${l.landlord_id})">⚙️ Manage plan</button>
+        <small class="muted">Joined ${dateLabel(l.created_at)}</small></div></div>`;
+  }).join('') || '<div class="card muted">No landlords found.</div>';
+}
+function manageLandlord(id){
+  const l=A.landlords.find(x=>x.landlord_id===id);
+  const exp = l.expires_at ? new Date(new Date(l.expires_at).getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10) : '';
+  openModal(`<h3>⚙️ ${esc(l.business_name)}</h3><small class="muted">@${esc(l.owner_username||'')}</small>
+    <form id="mgF" class="form" style="margin-top:12px">
+      <div class="two"><label>Plan<select name="plan">${S.plans.map(p=>`<option value="${p.code}" ${p.code===l.plan?'selected':''}>${esc(p.name)} (${p.unit_limit} units)</option>`).join('')}</select></label>
+        <label>Cycle<select name="cycle"><option value="monthly" ${l.billing_cycle==='monthly'?'selected':''}>Monthly</option><option value="yearly" ${l.billing_cycle==='yearly'?'selected':''}>Yearly</option></select></label></div>
+      <label>Expiry date (paid plans)<input type="date" name="exp" value="${exp}"></label>
+      <div class="row gap wrapf"><button type="button" class="btn sm ghost" onclick="addTime(30)">+30 days</button><button type="button" class="btn sm ghost" onclick="addTime(7)">+7 days (trial)</button><button type="button" class="btn sm ghost" onclick="addTime(365)">+1 year</button></div>
+      <label class="check"><input type="checkbox" name="dis" ${l.is_disabled?'checked':''}> Suspend this account (view only)</label>
+      <small class="muted">Use this for free trials or corrections. For GCash payments, use Approve in Payments instead.</small>
+      <button class="btn">💾 Save</button>
+    </form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
+  const f=document.getElementById('mgF');
+  window.addTime = days => {
+    const base = f.exp.value && new Date(f.exp.value) > new Date() ? new Date(f.exp.value+'T00:00:00') : new Date();
+    base.setDate(base.getDate()+days); base.setMinutes(base.getMinutes()-base.getTimezoneOffset());
+    f.exp.value = base.toISOString().slice(0,10);
+    if(f.plan.value==='free') f.plan.value='basic';
+  };
+  f.onsubmit = async e=>{
+    e.preventDefault();
+    if(f.plan.value!=='free' && !f.exp.value) return toast('Paid plans need an expiry date.','bad');
+    const expires = f.plan.value==='free' ? null : new Date(f.exp.value+'T23:59:59+08:00').toISOString();
+    const { error } = await sb.rpc('admin_set_subscription',{ p_lid:id, p_plan:f.plan.value, p_cycle:f.cycle.value, p_expires:expires, p_disabled:f.dis.checked });
+    if(error) return toast(error.message,'bad');
+    closeModal(); toast('Saved ✓'); await loadAdmin(); render();
+  };
+}
+
+/* ---------- SETTINGS ---------- */
+function viewASettings(){
+  const s=S.settings;
+  return `<div id="notifBox"></div>
+    <div class="card"><h3>💳 GCash for subscriptions</h3>
+    <form id="setF" class="form">
+      <div class="two"><label>GCash number<input name="gcash_number" value="${esc(s.gcash_number||'')}" inputmode="tel"></label>
+        <label>GCash account name<input name="gcash_name" value="${esc(s.gcash_name||'')}"></label></div>
+      <label>Announcement to all landlords (optional)<textarea name="announcement" placeholder="e.g. New feature: print all slips at once!">${esc(s.announcement||'')}</textarea></label>
+      <button class="btn">💾 Save</button>
+    </form></div>
+    <div class="card"><h3>📦 Plans</h3>
+      ${S.plans.map(p=>`<div class="list-item"><span><b>${esc(p.name)}</b> · up to ${p.unit_limit} units</span><span>${peso(p.price_monthly)}/mo · ${peso(p.price_yearly)}/yr</span></div>`).join('')}
+      <small class="muted">To change prices or limits, edit the <b>plans</b> table in Supabase (Table Editor).</small></div>
+    <div class="card"><h3>👤 My profile</h3><form id="profForm" class="form">
+      <div class="two"><label>Full name<input name="full_name" value="${esc(me.full_name||'')}"></label>
+        <label>Mobile<input name="phone" value="${esc(me.phone||'')}"></label></div>
+      <button class="btn ghost">Save profile</button></form></div>`;
+}
+function bindASettings(){
+  notifCard('Get a notification when a landlord signs up or sends a GCash payment.');
+  document.getElementById('setF').onsubmit = async e=>{
+    e.preventDefault(); const f=e.target;
+    const { error } = await sb.from('app_settings').update({ gcash_number:f.gcash_number.value.trim(), gcash_name:f.gcash_name.value.trim(),
+      announcement:f.announcement.value.trim()||null, updated_at:new Date().toISOString() }).eq('id',1);
+    if(error) return toast(error.message,'bad');
+    S.settings={...S.settings, gcash_number:f.gcash_number.value.trim(), gcash_name:f.gcash_name.value.trim(), announcement:f.announcement.value.trim()||null};
+    toast('Saved ✓');
+  };
+  document.getElementById('profForm').onsubmit = saveProfile;
+}

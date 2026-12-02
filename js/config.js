@@ -1,0 +1,22 @@
+/* =====================================================================
+   TUNDRAVOLT SaaS — settings
+   Paste the values from your NEW Supabase project here
+   (Supabase → Project Settings → API / API Keys).
+   The anon / publishable key is safe to put on a public website.
+   NEVER put the service_role / secret key here.
+   ===================================================================== */
+const SUPABASE_URL      = "PASTE_YOUR_SUPABASE_PROJECT_URL"
+                            .trim().replace(/\/rest\/v1\/?$/,'').replace(/\/+$/,'');
+const SUPABASE_ANON_KEY = "PASTE_YOUR_SUPABASE_ANON_KEY".trim();
+
+// Web Push public key (see README → Notifications). Leave as is until you set up push.
+const VAPID_PUBLIC_KEY  = "PASTE_YOUR_VAPID_PUBLIC_KEY";
+
+// Usernames become username@this-domain behind the scenes (no emails are ever sent)
+const EMAIL_DOMAIN      = "tundravolt-users.app";
+
+const APP_NAME = "TundraVolt";
+const CREDIT   = "Developed by Ernie Jhun Tundaan · © All rights reserved.";
+
+// Your contact, shown to landlords who need help (forgot password, payment questions)
+const SUPPORT_CONTACT = "Ernie Jhun Tundaan (TundraVolt)";
