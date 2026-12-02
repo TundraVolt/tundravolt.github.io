@@ -5,9 +5,9 @@
    The anon / publishable key is safe to put on a public website.
    NEVER put the service_role / secret key here.
    ===================================================================== */
-const SUPABASE_URL      = "PASTE_YOUR_SUPABASE_PROJECT_URL"
+const SUPABASE_URL      = "https://zlngxlravocnkpnzxxzl.supabase.co"
                             .trim().replace(/\/rest\/v1\/?$/,'').replace(/\/+$/,'');
-const SUPABASE_ANON_KEY = "PASTE_YOUR_SUPABASE_ANON_KEY".trim();
+const SUPABASE_ANON_KEY = "sb_publishable_wRXAchXQZspWkYAmy6jljQ_DzXyWjHM".trim();
 
 // Web Push public key (see README → Notifications). Leave as is until you set up push.
 const VAPID_PUBLIC_KEY  = "PASTE_YOUR_VAPID_PUBLIC_KEY";

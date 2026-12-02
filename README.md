@@ -51,7 +51,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 Usernames become fake emails like `juan@tundravolt-users.app`; no emails are sent.
 
 ### 3. Connect the website
-**Project Settings → API** (or **API Keys**): copy the **Project URL** and the **anon / publishable key**. Paste them into `js/config.js`:
+**Project Settings → API** (or **API Keys**): copy the **Project URL** and the **anon / publishable key**. They are already in `js/config.js` (project `zlngxlravocnkpnzxxzl`). If you ever change projects, edit:
 ```js
 const SUPABASE_URL      = "https://xxxx.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_...";
@@ -69,12 +69,8 @@ Repo **Settings → Pages** → Source: *Deploy from a branch* → `main` / `(ro
    ```
 3. Log out and back in. You now see the **Super Admin** page. Open **⚙️ Settings** and enter your **GCash number and name**. Landlords see these when they pay.
 
-### 6. Keep Supabase awake (recommended)
-GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**:
-- `SUPABASE_URL` = your Project URL
-- `SUPABASE_ANON_KEY` = the anon / publishable key
-
-Then **Actions → Keep Supabase awake → Run workflow** once to test it.
+### 6. Keep Supabase awake
+Already set up: GitHub pings the project every 3 days. To test it: **Actions → Keep Supabase awake → Run workflow**.
 
 ---
 
