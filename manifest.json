@@ -1,7 +1,7 @@
 {
-  "name": "TundraVolt — Electric Billing for Landlords",
-  "short_name": "TundraVolt",
-  "description": "Submeter electric billing for landlords and their tenants",
+  "name": "TundraHome — Rent, Water & Electric Billing",
+  "short_name": "TundraHome",
+  "description": "Rent, water and electric billing for landlords and their tenants",
   "id": "./",
   "start_url": "./?source=app",
   "scope": "./",

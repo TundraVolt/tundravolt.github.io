@@ -1,16 +1,16 @@
-# ⚡ TundraVolt: Electric Billing for Landlords (SaaS)
+# 🏠 TundraHome: Rent, Water & Electric Billing for Landlords
 
-Live site: **https://tundravolt.github.io**
+Live site: **https://tundravolt.github.io** (formerly TundraVolt)
 
-TundraVolt is an electric billing service for landlords with submeters. Landlords sign up, add their units, enter submeter readings each month and send billing slips. Tenants get view-only logins.
+TundraHome is a billing service for landlords. Landlords sign up, choose what they bill for (**electricity, water, rent**), add their units, and every month enter meter readings and create rent bills. Each bill has its **own due date** and can be **paid in parts**. Tenants get view-only logins.
 
 It runs on **GitHub Pages** (website) and a **separate Supabase project** (database), not the family one.
 
 | Who | What they can do |
 |---|---|
-| **Super Admin** (you) | Sees all landlords, approves bank transfer payments, sets plans and expiry dates, suspends accounts, edits the bank account and announcement |
-| **Landlord** | Sees only their own units, tenants and bills. Enters readings and main bills, marks bills paid, prints slips, creates tenant logins, pays for a plan |
-| **Tenant** | View only: their own unit's latest bill, unpaid balance, kWh chart, history and slips |
+| **Super Admin** (you) | Sees all landlords, approves bank transfer payments, sets plans and expiry dates, suspends or deletes accounts, edits the bank account and announcement |
+| **Landlord** | Sees only their own units, tenants and bills. Turns electricity / water / rent on or off, enters readings and main bills, creates monthly rent and fixed-water bills, records full or partial payments, prints slips and statements, creates tenant logins, pays for a plan |
+| **Tenant** | View only: their unit's bills (only the types the landlord turned on), total balance, due dates, payments, usage charts, slips and statement of account |
 
 ### Plans
 | Plan | Units | Monthly | Yearly (2 months free) |
@@ -19,20 +19,30 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 | Basic | 10 | ₱149 | ₱1,490 |
 | Pro | 50 | ₱349 | ₱3,490 |
 
-- The database enforces the unit limit, so a landlord cannot add more units than the plan allows.
+- **Every feature is on every plan,** Free included. Plans differ only in the number of units, and the database enforces the limit.
 - When a paid plan **expires**, the landlord can still view everything, but **editing is locked** until they renew. Free never expires.
 - Payments are **manual bank transfer**: the landlord sends money (InstaPay / PESONet from any bank, GCash or Maya), types the reference number, and the Super Admin approves it. Approving adds 1 month or 1 year to the current expiry date. Prices always come from the `plans` table, never from the browser.
 
-### Rate modes
-- **Fixed rate:** one ₱/kWh set by the landlord.
-- **Rate from the main bill (fair pass-through):** each month the landlord enters the power company bill for the main meter. **Rate = total amount ÷ total kWh**, so tenants pay exactly what the landlord pays per kWh, with no markup. The computation is printed on every slip. Common-area use and losses (main kWh − submeter kWh) are shown to the landlord and are **not** charged to tenants. If the main bill is corrected, unpaid bills of that month update automatically.
+### Bill types
+Each landlord turns these on in **⚙️ Settings** (also asked at sign-up). Anything turned off is hidden for the landlord and the tenants, and old bills come back if it's turned on again.
+
+| Type | How it's billed | Due date |
+|---|---|---|
+| ⚡ **Electricity** | Submeter reading × rate | Reading date + N days (landlord setting) |
+| 💧 **Water** | Per unit: **metered** (reading × rate), **fixed** amount per month, or **none** (included) | Reading date (or month start) + N days |
+| 🏠 **Rent** | Fixed amount per unit | Day of the month: per unit, or the landlord's default; day 29–31 moves to month-end in short months |
+
+- Electricity and metered water each have a **fixed rate** or **rate from the main bill (fair pass-through)**: rate = main bill amount ÷ main meter kWh or m³, no markup, printed on every slip. Common-area use and losses are shown to the landlord and **not** charged to tenants. Correcting a main bill updates that month's unpaid bills.
+- **📅 Create monthly bills** makes all rent and fixed-water bills for a month in one tap.
+- **Payments:** record full or partial payments with date and method (cash, bank, GCash, Maya). The balance stays visible until fully paid. Statuses: Unpaid, Partial, Overdue, Paid.
+- **Statement of account:** all unpaid bills of a unit with due dates and the total balance, ready to print or screenshot.
 
 ### Files
 | File | What it is |
 |---|---|
 | `index.html`, `css/`, `js/` | The website (`js/config.js` holds your Supabase keys) |
 | `supabase.sql` | Database: tables, security rules, plans, payment approval |
-| `supabase-cron.sql` | Daily "plan ending soon / expired" reminders |
+| `supabase-cron.sql` | Daily reminders: plan ending soon / expired (landlords), bills due tomorrow / today (tenants) |
 | `supabase/functions/send-push/` | Sends phone push notifications |
 | `sw.js`, `manifest.json`, `icons/` | Installable app (PWA) |
 | `.github/workflows/keep-awake.yml` | Pings Supabase every 3 days so the free project doesn't pause |
@@ -92,22 +102,34 @@ In-app notifications (🔔 in the top bar) work right away. Phone push notificat
 
 | Event | Who is notified |
 |---|---|
-| New bill posted | Tenant logins of that unit |
+| New bill posted (electricity, water or rent) | Tenant logins of that unit |
 | Bank transfer submitted | Super Admin |
 | New landlord sign-up | Super Admin |
 | Payment approved / rejected | Landlord |
 | Plan ends in 3 days, 1 day, today, or ended yesterday | Landlord (daily, 8 AM) |
+| Unpaid bill due tomorrow or today | Tenant logins of that unit (daily, 8 AM) |
 
 ---
+
+## Upgrading from the TundraVolt version
+Run the new `supabase.sql` once (SQL Editor → New query → paste → Run), then `supabase-cron.sql`. It:
+- adds water, rent, due dates and partial payments
+- moves existing electricity readings into the new bills table, keeping paid status (the old table stays as `readings_v1_backup`)
+- keeps all logins, units, plans and subscription payments
+
+Existing landlords start with only Electricity on and can turn on Water and Rent in Settings.
 
 ## Everyday use
 
 **Landlord**
-1. **⚙️ Settings**: choose *Fixed rate* or *Rate from the main bill*.
-2. **🏢 Units**: add rooms. Optionally **Create tenant login** for each and send the tenant the screenshot.
-3. Every month, **➕ Reading**: the previous reading fills in automatically. In main-bill mode, enter the main bill first (the form asks for it). **Save & next unit** moves through all units quickly.
-4. **📜 Bills**: pick a month to see totals, common-area/loss kWh, and **🖨 Print all slips**. Mark bills paid.
-5. **💳 Plan**: upgrade or renew by bank transfer.
+1. **⚙️ Settings**: choose what you bill for, then set rates and due dates.
+2. **🚪 Units**: add rooms with their rent amount and due day, water type, and electricity submeter. Optionally **Create tenant login** and send the tenant the screenshot.
+3. Every month:
+   - **📟 Reading** for electricity and metered water. The previous reading fills in automatically, and **Save & next unit** moves through all units. In main-bill mode, enter the main bill first (the form asks for it).
+   - **📅 Create monthly bills** for rent and fixed water.
+4. **📜 Bills**: filter by type, unit, month and status. **💵 Payment** records full or partial payments. Pick a month to see totals and **🖨 print all slips**.
+5. **🧾 Statement** (on Home or Bills) shows a unit's total balance.
+6. **💳 Plan**: upgrade or renew by bank transfer.
 
 **Super Admin (you)**
 - **💸 Payments**: check the reference number and amount in your bank app, then **Approve** or **Reject** (with a reason).
@@ -117,7 +139,7 @@ In-app notifications (🔔 in the top bar) work right away. Phone push notificat
 ### Notes
 - **Forgotten passwords:** reset them in Supabase → Authentication → Users → (user) → reset / set password. A tenant asks their landlord, and the landlord asks you.
 - **Changing prices or limits:** edit the `plans` table in Supabase (Table Editor). The website reads prices from there.
-- Changing the rate only affects **new** readings. Saved bills keep their rate (except unpaid main-bill-mode bills when that month's main bill is corrected).
+- Changing rates or due-day settings only affects **new** bills. Saved bills keep theirs (except unpaid main-bill-mode bills when that month's main bill is corrected). Each bill's due date can be edited.
 - Usernames are unique across all landlords and tenants.
 
 ---

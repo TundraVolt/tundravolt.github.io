@@ -1,8 +1,8 @@
-/* TundraVolt service worker: app shell cache + push notifications + icon badge.
+/* TundraHome service worker: app shell cache + push notifications + icon badge.
    It never stores bills or logins; those always come live from Supabase. */
-const CACHE = 'tundravolt-saas-v4';
-const SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=4',
-  './js/config.js?v=4', './js/core.js?v=4', './js/landlord.js?v=4', './js/tenant.js?v=4', './js/admin.js?v=4',
+const CACHE = 'tundrahome-v5';
+const SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=5',
+  './js/config.js?v=5', './js/core.js?v=5', './js/landlord.js?v=5', './js/tenant.js?v=5', './js/admin.js?v=5',
   './icons/icon-192.png', './icons/icon-512.png', './icons/badge-96.png'];
 
 self.addEventListener('install', e => {
@@ -35,14 +35,14 @@ self.addEventListener('push', e => {
     body: d.body || 'You have a new notification.',
     icon: './icons/icon-192.png',
     badge: './icons/badge-96.png',
-    tag: d.tag || 'tundravolt',
+    tag: d.tag || 'tundrahome',
     renotify: true,
     vibrate: [120, 60, 120],
     data: { url: d.url || './' }
   };
   const count = Number(d.badge || 1);
   e.waitUntil(Promise.all([
-    self.registration.showNotification(d.title || '⚡ TundraVolt', opts),
+    self.registration.showNotification(d.title || 'TundraHome', opts),
     (self.navigator && 'setAppBadge' in self.navigator) ? self.navigator.setAppBadge(count).catch(() => {}) : Promise.resolve()
   ]));
 });

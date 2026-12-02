@@ -1,5 +1,5 @@
 -- =====================================================================
---  TUNDRAVOLT SaaS — Supabase database setup
+--  TUNDRAHOME (formerly TundraVolt) — Supabase database setup
 --  Use a NEW Supabase project (not the family one).
 --  Supabase → SQL Editor → New query → paste this whole file → RUN
 --  Safe to run again later (it updates functions and policies).
@@ -48,8 +48,20 @@ create table if not exists public.landlords (
   plan           text not null default 'free' references public.plans(code),
   billing_cycle  text not null default 'monthly' check (billing_cycle in ('monthly','yearly')),
   expires_at     timestamptz,              -- null for Free (never expires)
+  -- which bills this landlord uses (turned on/off by the landlord)
+  enable_electric boolean not null default true,
+  enable_water    boolean not null default false,
+  enable_rent     boolean not null default false,
+  -- electricity
   rate_mode      text not null default 'fixed' check (rate_mode in ('fixed','main_bill')),
   fixed_rate     numeric(10,4) not null default 0,
+  electric_due_days int not null default 7 check (electric_due_days between 0 and 60),
+  -- water (metered units)
+  water_rate_mode  text not null default 'fixed' check (water_rate_mode in ('fixed','main_bill')),
+  water_fixed_rate numeric(10,4) not null default 0,
+  water_due_days   int not null default 7 check (water_due_days between 0 and 60),
+  -- rent
+  rent_due_day     int not null default 5 check (rent_due_day between 1 and 31),
   is_disabled    boolean not null default false,  -- Super Admin can suspend an account
   created_at     timestamptz not null default now()
 );
@@ -60,7 +72,13 @@ create table if not exists public.units (
   landlord_id  bigint not null references public.landlords(id) on delete cascade,
   name         text not null,              -- e.g. "Room 1", "Unit B"
   tenant_name  text,                       -- name printed on the slip
-  meter_no     text,
+  meter_no     text,                       -- electric submeter no.
+  has_electric boolean not null default true,
+  water_mode   text not null default 'none' check (water_mode in ('metered','fixed','none')),
+  water_fixed_amount numeric(12,2) not null default 0,
+  water_meter_no text,
+  rent_amount  numeric(12,2) not null default 0,
+  rent_due_day int check (rent_due_day between 1 and 31),   -- null = landlord's default
   created_at   timestamptz not null default now()
 );
 create index if not exists units_landlord_idx on public.units(landlord_id);
@@ -79,41 +97,68 @@ create table if not exists public.profiles (
 create index if not exists profiles_landlord_idx on public.profiles(landlord_id);
 create index if not exists profiles_unit_idx on public.profiles(unit_id);
 
--- The landlord's own bill from the power company (main meter).
--- rate = total amount ÷ total kWh  →  fair pass-through, no markup.
+-- The landlord's own bill from the power company / water district (main meter).
+-- rate = total amount ÷ total usage  →  fair pass-through, no markup.
 create table if not exists public.main_bills (
   id             bigint generated always as identity primary key,
   landlord_id    bigint not null references public.landlords(id) on delete cascade,
+  utility        text not null default 'electric' check (utility in ('electric','water')),
   billing_month  date not null,             -- always the 1st of the month
-  total_kwh      numeric(12,2) not null check (total_kwh > 0),
+  total_kwh      numeric(12,2) not null check (total_kwh > 0),   -- kWh, or cubic meters for water
   total_amount   numeric(12,2) not null check (total_amount >= 0),
   rate           numeric(10,4) generated always as (round(total_amount / nullif(total_kwh,0), 4)) stored,
   notes          text,
-  created_at     timestamptz not null default now(),
-  unique (landlord_id, billing_month)
+  created_at     timestamptz not null default now()
 );
 
--- Monthly submeter readings per unit
-create table if not exists public.readings (
+-- Every bill: electricity, water or rent. Each has its own due date and can be paid in parts.
+--   metered electricity / water: previous + current reading × rate
+--   rent / fixed water: base_amount
+create table if not exists public.bills (
   id                bigint generated always as identity primary key,
   landlord_id       bigint not null references public.landlords(id) on delete cascade,  -- filled automatically
   unit_id           bigint not null references public.units(id) on delete cascade,
+  kind              text not null check (kind in ('electric','water','rent','other')),
   billing_month     date not null,
-  reading_date      date not null default current_date,
-  previous_reading  numeric(12,2) not null,
-  current_reading   numeric(12,2) not null,
-  kwh               numeric(12,2) generated always as (current_reading - previous_reading) stored,
-  rate              numeric(10,4) not null default 0,
-  rate_source       text not null default 'fixed' check (rate_source in ('fixed','main_bill')),
-  amount            numeric(12,2) generated always as (round((current_reading - previous_reading) * rate, 2)) stored,
-  is_paid           boolean not null default false,
-  paid_date         date,
+  label             text,
+  reading_date      date,
+  previous_reading  numeric(12,2),
+  current_reading   numeric(12,2),
+  usage             numeric(12,2) generated always as (current_reading - previous_reading) stored,
+  rate              numeric(10,4),
+  rate_source       text check (rate_source in ('fixed','main_bill')),
+  base_amount       numeric(12,2),
+  amount            numeric(12,2) generated always as
+                      (coalesce(round((current_reading - previous_reading) * rate, 2), base_amount, 0)) stored,
+  amount_paid       numeric(12,2) not null default 0,
+  balance           numeric(12,2) generated always as
+                      (coalesce(round((current_reading - previous_reading) * rate, 2), base_amount, 0) - amount_paid) stored,
+  is_paid           boolean generated always as
+                      (coalesce(round((current_reading - previous_reading) * rate, 2), base_amount, 0) - amount_paid <= 0) stored,
+  paid_date         date,                   -- date of the last payment
+  due_date          date,                   -- filled automatically if left empty
   notes             text,
   created_at        timestamptz not null default now(),
-  unique (unit_id, billing_month),
-  check (current_reading >= previous_reading)
+  check (current_reading is null or previous_reading is null or current_reading >= previous_reading),
+  check ((current_reading is not null and previous_reading is not null) or base_amount is not null)
 );
-create index if not exists readings_landlord_idx on public.readings(landlord_id, billing_month);
+create index if not exists bills_landlord_idx on public.bills(landlord_id, billing_month);
+create index if not exists bills_unit_idx on public.bills(unit_id, kind, billing_month);
+-- one electricity, one water and one rent bill per unit per month
+create unique index if not exists bills_unique on public.bills(unit_id, kind, billing_month) where kind <> 'other';
+
+-- Payments (full or partial) that a landlord records against a bill
+create table if not exists public.bill_payments (
+  id           bigint generated always as identity primary key,
+  landlord_id  bigint not null references public.landlords(id) on delete cascade,  -- filled automatically
+  bill_id      bigint not null references public.bills(id) on delete cascade,
+  amount       numeric(12,2) not null check (amount > 0),
+  paid_on      date not null default current_date,
+  method       text,                      -- Cash, Bank, GCash…
+  notes        text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists bill_payments_bill_idx on public.bill_payments(bill_id);
 
 -- Subscription payments sent by bank transfer, approved by the Super Admin
 create table if not exists public.payments (
@@ -131,6 +176,25 @@ create table if not exists public.payments (
   reviewed_at    timestamptz,
   reviewed_by    uuid references auth.users(id) on delete set null
 );
+-- Upgrade from earlier versions (adds water + rent). Safe to run again.
+alter table public.landlords add column if not exists enable_electric boolean not null default true;
+alter table public.landlords add column if not exists enable_water boolean not null default false;
+alter table public.landlords add column if not exists enable_rent boolean not null default false;
+alter table public.landlords add column if not exists electric_due_days int not null default 7;
+alter table public.landlords add column if not exists water_rate_mode text not null default 'fixed';
+alter table public.landlords add column if not exists water_fixed_rate numeric(10,4) not null default 0;
+alter table public.landlords add column if not exists water_due_days int not null default 7;
+alter table public.landlords add column if not exists rent_due_day int not null default 5;
+alter table public.units add column if not exists has_electric boolean not null default true;
+alter table public.units add column if not exists water_mode text not null default 'none';
+alter table public.units add column if not exists water_fixed_amount numeric(12,2) not null default 0;
+alter table public.units add column if not exists water_meter_no text;
+alter table public.units add column if not exists rent_amount numeric(12,2) not null default 0;
+alter table public.units add column if not exists rent_due_day int;
+alter table public.main_bills add column if not exists utility text not null default 'electric';
+alter table public.main_bills drop constraint if exists main_bills_landlord_id_billing_month_key;
+create unique index if not exists main_bills_unique on public.main_bills(landlord_id, utility, billing_month);
+
 -- Upgrade from the first version (GCash → bank transfer). Safe to run again.
 alter table public.app_settings add column if not exists bank_name text default 'Your bank';
 alter table public.app_settings add column if not exists bank_account_name text default 'Tundra Digital';
@@ -250,8 +314,11 @@ begin
   if meta->>'signup_type' = 'landlord' then
     insert into public.profiles (id, username, full_name, phone, role)
     values (new.id, v_user, meta->>'full_name', meta->>'phone', 'landlord');
-    insert into public.landlords (owner_id, business_name, contact_phone)
-    values (new.id, coalesce(nullif(trim(meta->>'business_name'),''), 'My Rentals'), meta->>'phone')
+    insert into public.landlords (owner_id, business_name, contact_phone, enable_electric, enable_water, enable_rent)
+    values (new.id, coalesce(nullif(trim(meta->>'business_name'),''), 'My Rentals'), meta->>'phone',
+            coalesce((meta->>'enable_electric')::boolean, true),
+            coalesce((meta->>'enable_water')::boolean, false),
+            coalesce((meta->>'enable_rent')::boolean, false))
     returning id into v_lid;
     update public.profiles set landlord_id = v_lid where id = new.id;
     -- tell the Super Admin
@@ -295,55 +362,73 @@ drop trigger if exists units_limit on public.units;
 create trigger units_limit before insert on public.units
   for each row execute function public.enforce_unit_limit();
 
--- Readings: landlord comes from the unit; in "main bill" mode the rate comes from the main bill
-create or replace function public.prepare_reading()
+-- Bills: landlord comes from the unit; metered bills get their rate (fixed or from the main bill);
+-- the due date is filled from the landlord's settings when left empty.
+create or replace function public.prepare_bill()
 returns trigger language plpgsql security definer set search_path = public as $$
-declare v_mode text; v_rate numeric;
+declare L public.landlords; v_mode text; v_rate numeric; v_day int;
 begin
-  -- rate updates pushed by a main-bill change skip the checks below
-  if current_setting('tundravolt.sync', true) = '1' then return new; end if;
+  -- rate updates pushed by a main-bill change, and payment totals, skip the checks below
+  if current_setting('tundrahome.sync', true) = '1' then return new; end if;
 
   select landlord_id into new.landlord_id from public.units where id = new.unit_id;
   if new.landlord_id is null then raise exception 'Unit not found.'; end if;
+  select * into L from public.landlords where id = new.landlord_id;
 
-  -- editing notes / paid status / readings of the same month keeps the saved rate source
-  if tg_op = 'UPDATE' and new.billing_month = old.billing_month and new.unit_id = old.unit_id
-     and old.rate_source = 'main_bill' then
-    new.rate := old.rate; new.rate_source := 'main_bill';
-    return new;
-  end if;
-  if tg_op = 'UPDATE' and new.billing_month = old.billing_month and new.unit_id = old.unit_id then
-    new.rate_source := 'fixed';
-    return new;
-  end if;
-
-  select rate_mode into v_mode from public.landlords where id = new.landlord_id;
-  if v_mode = 'main_bill' then
-    select rate into v_rate from public.main_bills
-    where landlord_id = new.landlord_id and billing_month = new.billing_month;
-    if v_rate is null then
-      raise exception 'NO_MAIN_BILL: Enter the main bill for % first.', public.period_label(new.billing_month);
+  if new.kind in ('electric','water') and new.current_reading is not null then
+    if new.reading_date is null then new.reading_date := current_date; end if;
+    -- editing notes / readings of the same month keeps a main-bill rate
+    if tg_op = 'UPDATE' and new.billing_month = old.billing_month and new.unit_id = old.unit_id
+       and new.kind = old.kind and old.rate_source = 'main_bill' then
+      new.rate := old.rate; new.rate_source := 'main_bill';
+    elsif tg_op = 'UPDATE' and new.billing_month = old.billing_month and new.unit_id = old.unit_id and new.kind = old.kind then
+      new.rate_source := 'fixed';
+    else
+      v_mode := case when new.kind = 'electric' then L.rate_mode else L.water_rate_mode end;
+      if v_mode = 'main_bill' then
+        select rate into v_rate from public.main_bills
+        where landlord_id = new.landlord_id and utility = new.kind and billing_month = new.billing_month;
+        if v_rate is null then
+          raise exception 'NO_MAIN_BILL: Enter the main % bill for % first.',
+            case when new.kind = 'electric' then 'electricity' else 'water' end, public.period_label(new.billing_month);
+        end if;
+        new.rate := v_rate; new.rate_source := 'main_bill';
+      else
+        new.rate_source := 'fixed';
+      end if;
     end if;
-    new.rate := v_rate; new.rate_source := 'main_bill';
+    new.base_amount := null;
   else
-    new.rate_source := 'fixed';
+    new.previous_reading := null; new.current_reading := null; new.rate := null; new.rate_source := null;
+  end if;
+
+  if new.due_date is null then
+    if new.kind = 'rent' then
+      select coalesce(u.rent_due_day, L.rent_due_day) into v_day from public.units u where u.id = new.unit_id;
+      new.due_date := least(new.billing_month + (coalesce(v_day,5) - 1),
+                            (date_trunc('month', new.billing_month) + interval '1 month - 1 day')::date);
+    elsif new.kind = 'electric' then
+      new.due_date := coalesce(new.reading_date, new.billing_month) + L.electric_due_days;
+    else
+      new.due_date := coalesce(new.reading_date, new.billing_month) + L.water_due_days;
+    end if;
   end if;
   return new;
 end;
 $$;
-drop trigger if exists readings_prepare on public.readings;
-create trigger readings_prepare before insert or update on public.readings
-  for each row execute function public.prepare_reading();
+drop trigger if exists bills_prepare on public.bills;
+create trigger bills_prepare before insert or update on public.bills
+  for each row execute function public.prepare_bill();
 
--- When a main bill is saved or corrected, unpaid readings of that month get the new rate
+-- When a main bill is saved or corrected, unpaid metered bills of that month get the new rate
 create or replace function public.sync_main_bill_rate()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  perform set_config('tundravolt.sync', '1', true);
-  update public.readings set rate = new.rate
-  where landlord_id = new.landlord_id and billing_month = new.billing_month
-    and rate_source = 'main_bill' and not is_paid;
-  perform set_config('tundravolt.sync', '0', true);
+  perform set_config('tundrahome.sync', '1', true);
+  update public.bills set rate = new.rate
+  where landlord_id = new.landlord_id and kind = new.utility and billing_month = new.billing_month
+    and rate_source = 'main_bill' and amount_paid = 0;
+  perform set_config('tundrahome.sync', '0', true);
   return new;
 end;
 $$;
@@ -351,22 +436,56 @@ drop trigger if exists main_bills_sync on public.main_bills;
 create trigger main_bills_sync after insert or update on public.main_bills
   for each row execute function public.sync_main_bill_rate();
 
--- New bill → notify the tenant accounts of that unit
-create or replace function public.notify_new_reading()
+-- Payments: landlord comes from the bill; the bill's paid total and last paid date are kept up to date
+create or replace function public.prepare_bill_payment()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  select landlord_id into new.landlord_id from public.bills where id = new.bill_id;
+  if new.landlord_id is null then raise exception 'Bill not found.'; end if;
+  return new;
+end;
+$$;
+drop trigger if exists bill_payments_prepare on public.bill_payments;
+create trigger bill_payments_prepare before insert or update on public.bill_payments
+  for each row execute function public.prepare_bill_payment();
+
+create or replace function public.recalc_bill_paid()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_bill bigint := coalesce(new.bill_id, old.bill_id);
+begin
+  perform set_config('tundrahome.sync', '1', true);
+  update public.bills b set
+    amount_paid = coalesce((select sum(amount) from public.bill_payments where bill_id = v_bill), 0),
+    paid_date   = (select max(paid_on) from public.bill_payments where bill_id = v_bill)
+  where b.id = v_bill;
+  perform set_config('tundrahome.sync', '0', true);
+  return null;
+end;
+$$;
+drop trigger if exists bill_payments_recalc on public.bill_payments;
+create trigger bill_payments_recalc after insert or update or delete on public.bill_payments
+  for each row execute function public.recalc_bill_paid();
+
+-- New bill → notify the tenant accounts of that unit
+create or replace function public.notify_new_bill()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if current_setting('tundrahome.sync', true) = '1' then return new; end if;
   insert into public.notifications (user_id, title, body, url)
-  select p.id, '⚡ New electric bill',
-         u.name || ' · ' || public.period_label(new.billing_month) || E'\n' ||
-         public.peso(new.amount) || ' (' || to_char(new.kwh, 'FM999,990.00') || ' kWh)', './'
+  select p.id,
+         case new.kind when 'electric' then '⚡ New electricity bill' when 'water' then '💧 New water bill'
+                       when 'rent' then '🏠 Rent bill' else '🧾 New bill' end,
+         u.name || ' · ' || case when new.kind = 'rent' then to_char(new.billing_month, 'FMMonth YYYY')
+                                 else public.period_label(new.billing_month) end || E'\n' ||
+         public.peso(new.amount) || coalesce(' · due ' || to_char(new.due_date, 'FMMon DD'), ''), './'
   from public.profiles p join public.units u on u.id = new.unit_id
   where p.unit_id = new.unit_id and p.role = 'tenant';
   return new;
 end;
 $$;
-drop trigger if exists readings_notify on public.readings;
-create trigger readings_notify after insert on public.readings
-  for each row execute function public.notify_new_reading();
+drop trigger if exists bills_notify on public.bills;
+create trigger bills_notify after insert on public.bills
+  for each row execute function public.notify_new_bill();
 
 -- Payment sent → notify Super Admin.  Payment reviewed → notify landlord.
 create or replace function public.notify_payment()
@@ -496,7 +615,7 @@ begin
 end;
 $$;
 
--- Super Admin deletes a landlord: units, readings, main bills and payments go with it,
+-- Super Admin deletes a landlord: units, bills, main bills and payments go with it,
 -- plus the tenant logins and the landlord's own login (never a Super Admin's login).
 create or replace function public.admin_delete_landlord(p_lid bigint)
 returns void language plpgsql security definer set search_path = public, auth as $$
@@ -529,7 +648,7 @@ begin
          l.plan, l.billing_cycle, l.expires_at, l.is_disabled, public.landlord_active(l.id),
          (select count(*) from public.units u where u.landlord_id = l.id),
          (select count(*) from public.profiles t where t.landlord_id = l.id and t.role = 'tenant'),
-         (select count(*) from public.readings r where r.landlord_id = l.id),
+         (select count(*) from public.bills r where r.landlord_id = l.id),
          l.created_at
   from public.landlords l left join public.profiles p on p.id = l.owner_id
   order by l.created_at desc;
@@ -560,10 +679,34 @@ end;
 $$;
 revoke execute on function public.notify_expiring() from public, anon, authenticated;
 
+-- Daily reminder to tenants: unpaid bill due tomorrow or today. Run by pg_cron.
+create or replace function public.notify_due_bills()
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  insert into public.notifications (user_id, title, body, url)
+  select p.id,
+    case when b.due_date = (now() at time zone 'Asia/Manila')::date then '⏰ Bill due today' else '⏰ Bill due tomorrow' end,
+    u.name || ' · ' || case b.kind when 'electric' then 'Electricity' when 'water' then 'Water' when 'rent' then 'Rent' else 'Bill' end
+      || ' · balance ' || public.peso(b.balance), './'
+  from public.bills b
+  join public.units u on u.id = b.unit_id
+  join public.landlords l on l.id = b.landlord_id
+  join public.profiles p on p.unit_id = b.unit_id and p.role = 'tenant'
+  where not b.is_paid
+    and b.due_date between (now() at time zone 'Asia/Manila')::date and (now() at time zone 'Asia/Manila')::date + 1
+    and ((b.kind = 'electric' and l.enable_electric) or (b.kind = 'water' and l.enable_water)
+         or (b.kind = 'rent' and l.enable_rent) or b.kind = 'other');
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+revoke execute on function public.notify_due_bills() from public, anon, authenticated;
+
 -- =====================================================================
 -- 6) SECURITY (Row Level Security)
 --    Super Admin: sees everything.
---    Landlord: sees ONLY their own units, tenants, readings, payments.
+--    Landlord: sees ONLY their own units, tenants, bills, payments.
 --    Tenant: sees ONLY their own unit and its bills (view only).
 --    Expired / suspended landlord: can view, cannot edit.
 -- =====================================================================
@@ -573,7 +716,8 @@ alter table public.landlords          enable row level security;
 alter table public.units              enable row level security;
 alter table public.profiles           enable row level security;
 alter table public.main_bills         enable row level security;
-alter table public.readings           enable row level security;
+alter table public.bills              enable row level security;
+alter table public.bill_payments      enable row level security;
 alter table public.payments           enable row level security;
 alter table public.notifications      enable row level security;
 alter table public.push_subscriptions enable row level security;
@@ -598,7 +742,8 @@ create policy landlords_own_update on public.landlords for update to authenticat
   using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 -- landlords may only change these columns (never plan / expiry / suspension)
 revoke insert, update, delete on public.landlords from anon, authenticated;
-grant update (business_name, contact_phone, address, rate_mode, fixed_rate) on public.landlords to authenticated;
+grant update (business_name, contact_phone, address, rate_mode, fixed_rate, enable_electric, enable_water, enable_rent,
+  electric_due_days, water_rate_mode, water_fixed_rate, water_due_days, rent_due_day) on public.landlords to authenticated;
 
 -- profiles
 drop policy if exists profiles_read on public.profiles;
@@ -635,17 +780,30 @@ create policy main_update on public.main_bills for update to authenticated
   using (public.can_edit(landlord_id)) with check (public.can_edit(landlord_id));
 create policy main_delete on public.main_bills for delete to authenticated using (public.can_edit(landlord_id));
 
--- readings
-drop policy if exists readings_read on public.readings;
-drop policy if exists readings_insert on public.readings;
-drop policy if exists readings_update on public.readings;
-drop policy if exists readings_delete on public.readings;
-create policy readings_read on public.readings for select to authenticated
+-- bills
+drop policy if exists bills_read on public.bills;
+drop policy if exists bills_insert on public.bills;
+drop policy if exists bills_update on public.bills;
+drop policy if exists bills_delete on public.bills;
+create policy bills_read on public.bills for select to authenticated
   using (public.owns_landlord(landlord_id) or unit_id = public.my_unit() or public.is_super());
-create policy readings_insert on public.readings for insert to authenticated with check (public.can_edit(landlord_id));
-create policy readings_update on public.readings for update to authenticated
+create policy bills_insert on public.bills for insert to authenticated with check (public.can_edit(landlord_id));
+create policy bills_update on public.bills for update to authenticated
   using (public.can_edit(landlord_id)) with check (public.can_edit(landlord_id));
-create policy readings_delete on public.readings for delete to authenticated using (public.can_edit(landlord_id));
+create policy bills_delete on public.bills for delete to authenticated using (public.can_edit(landlord_id));
+
+-- bill payments (tenants can see the payments on their own bills)
+drop policy if exists bpay_read on public.bill_payments;
+drop policy if exists bpay_insert on public.bill_payments;
+drop policy if exists bpay_update on public.bill_payments;
+drop policy if exists bpay_delete on public.bill_payments;
+create policy bpay_read on public.bill_payments for select to authenticated
+  using (public.owns_landlord(landlord_id) or public.is_super()
+         or exists (select 1 from public.bills b where b.id = bill_id and b.unit_id = public.my_unit()));
+create policy bpay_insert on public.bill_payments for insert to authenticated with check (public.can_edit(landlord_id));
+create policy bpay_update on public.bill_payments for update to authenticated
+  using (public.can_edit(landlord_id)) with check (public.can_edit(landlord_id));
+create policy bpay_delete on public.bill_payments for delete to authenticated using (public.can_edit(landlord_id));
 
 -- payments: read own; new payments only through submit_payment()
 drop policy if exists payments_read on public.payments;
@@ -670,6 +828,34 @@ create policy push_own on public.push_subscriptions for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- =====================================================================
+-- UPGRADE: move electricity readings from the first version into bills.
+-- The old table is kept as readings_v1_backup. Safe to run again.
+-- =====================================================================
+do $$
+begin
+  if to_regclass('public.readings') is not null then
+    perform set_config('tundrahome.sync', '1', true);
+    insert into public.bills (landlord_id, unit_id, kind, billing_month, reading_date, previous_reading, current_reading,
+                              rate, rate_source, amount_paid, paid_date, due_date, notes, created_at)
+    select r.landlord_id, r.unit_id, 'electric', r.billing_month, r.reading_date, r.previous_reading, r.current_reading,
+           r.rate, r.rate_source,
+           case when r.is_paid then round((r.current_reading - r.previous_reading) * r.rate, 2) else 0 end,
+           r.paid_date, r.reading_date + 7, r.notes, r.created_at
+    from public.readings r
+    on conflict do nothing;
+    insert into public.bill_payments (landlord_id, bill_id, amount, paid_on, method, notes)
+    select b.landlord_id, b.id, b.amount_paid, coalesce(b.paid_date, b.reading_date), null, 'Moved from first version'
+    from public.bills b where b.amount_paid > 0
+      and not exists (select 1 from public.bill_payments p where p.bill_id = b.id);
+    perform set_config('tundrahome.sync', '0', true);
+    alter table public.readings rename to readings_v1_backup;
+    revoke all on public.readings_v1_backup from anon, authenticated;
+  end if;
+end $$;
+drop function if exists public.prepare_reading() cascade;
+drop function if exists public.notify_new_reading() cascade;
+
+-- =====================================================================
 -- 7) TABLE + FUNCTION PERMISSIONS
 --    New Supabase projects no longer grant these automatically.
 --    Row Level Security above still decides WHICH rows each person sees.
@@ -683,12 +869,14 @@ grant select on public.plans to anon, authenticated;
 grant select on public.app_settings to authenticated;
 grant update (bank_name, bank_account_name, bank_account_number, payment_note, announcement, updated_at) on public.app_settings to authenticated;
 grant select on public.landlords to authenticated;
-grant update (business_name, contact_phone, address, rate_mode, fixed_rate) on public.landlords to authenticated;
+grant update (business_name, contact_phone, address, rate_mode, fixed_rate, enable_electric, enable_water, enable_rent,
+  electric_due_days, water_rate_mode, water_fixed_rate, water_due_days, rent_due_day) on public.landlords to authenticated;
 grant select on public.profiles to authenticated;
 grant update (full_name, phone) on public.profiles to authenticated;
 grant select, insert, update, delete on public.units      to authenticated;
 grant select, insert, update, delete on public.main_bills to authenticated;
-grant select, insert, update, delete on public.readings   to authenticated;
+grant select, insert, update, delete on public.bills      to authenticated;
+grant select, insert, update, delete on public.bill_payments to authenticated;
 grant select on public.payments to authenticated;
 grant select, delete on public.notifications to authenticated;
 grant update (is_read) on public.notifications to authenticated;
@@ -707,6 +895,8 @@ to authenticated;
 grant execute on function public.username_available(text) to anon, authenticated;
 revoke execute on function public.notify_expiring() from public, anon, authenticated;
 grant execute on function public.notify_expiring() to service_role;
+revoke execute on function public.notify_due_bills() from public, anon, authenticated;
+grant execute on function public.notify_due_bills() to service_role;
 
 -- =====================================================================
 --  AFTER you sign up on the website as yourself (choose "I'm a landlord"

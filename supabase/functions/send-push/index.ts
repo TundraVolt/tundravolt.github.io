@@ -1,4 +1,4 @@
-// TundraVolt SaaS — "send-push" Supabase Edge Function
+// TundraHome — "send-push" Supabase Edge Function
 // Called by a Database Webhook when a row is INSERTED into public.notifications.
 // Sends that notification to every phone of the user, with the unread count as the icon badge.
 //
@@ -42,7 +42,7 @@ Deno.serve(async (req) => {
     title: n.title,
     body: n.body ?? "",
     badge: unread ?? 1,
-    tag: `tv-${n.id}`,
+    tag: `th-${n.id}`,
     url: n.url ?? "./",
   });
 

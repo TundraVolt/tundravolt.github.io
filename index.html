@@ -4,36 +4,41 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1321">
-<title>TundraVolt — Electric Billing for Landlords</title>
-<meta name="description" content="TundraVolt: submeter electric billing for landlords. Readings, billing slips, tenant accounts, and fair pass-through rates from your main bill.">
+<title>TundraHome — Rent, Water & Electric Billing</title>
+<meta name="description" content="TundraHome: rent, water and electric billing for landlords. Meter readings, due dates, partial payments, billing slips and tenant accounts.">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="TundraVolt">
-<link rel="stylesheet" href="css/app.css?v=4">
+<meta name="apple-mobile-web-app-title" content="TundraHome">
+<link rel="stylesheet" href="css/app.css?v=5">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 <div id="splash" aria-hidden="true">
-  <svg class="sbolt" width="84" height="112" viewBox="0 0 60 80"><path d="M36 2 L8 46 L28 46 L22 78 L52 30 L32 30 Z"/></svg>
-  <div class="sv" id="sv">0V</div>
+  <svg class="shouse" width="112" height="112" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path class="ln" d="M8 32 L32 8 L56 32" stroke="#60a5fa" stroke-width="4"/>
+    <path class="ln ln2" d="M14 28 V56 H50 V28" stroke="#60a5fa" stroke-width="4"/>
+    <path class="pop p1" d="M26 14 L32 8 L38 14 L35 13 L32 16 L29 13 Z" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+    <path class="pop p2" d="M28 30 L22 42 H28 L25 52 L33 38 H27 L30 30 Z" fill="#fbbf24" stroke="#fbbf24" stroke-width="1.5"/>
+    <path class="pop p3" d="M41 34 C41 34 36 41 36 44 A5 5 0 0 0 46 44 C46 41 41 34 41 34 Z" fill="#60a5fa" stroke="#60a5fa" stroke-width="1.5"/>
+  </svg>
+  <div class="sn">Tundra<span>Home</span></div>
+  <small class="muted">Rent · Water · Electric</small>
   <div class="sbar"><i></i></div>
-  <div class="sn">TundraVolt</div>
-  <small class="muted" id="sst">Charging…</small>
   <small class="scredit" id="scredit"></small>
 </div>
 <div id="app"></div>
 <div id="modal" class="modal hidden" onclick="if(event.target===this)closeModal()"><div class="modal-box" id="modalBox"></div></div>
 <div id="toast"></div>
 
-<script src="js/config.js?v=4"></script>
-<script src="js/core.js?v=4"></script>
-<script src="js/landlord.js?v=4"></script>
-<script src="js/tenant.js?v=4"></script>
-<script src="js/admin.js?v=4"></script>
+<script src="js/config.js?v=5"></script>
+<script src="js/core.js?v=5"></script>
+<script src="js/landlord.js?v=5"></script>
+<script src="js/tenant.js?v=5"></script>
+<script src="js/admin.js?v=5"></script>
 <script>boot();</script>
 </body>
 </html>
