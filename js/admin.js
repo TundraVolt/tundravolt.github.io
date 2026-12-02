@@ -122,7 +122,9 @@ function manageLandlord(id){
       <label class="check"><input type="checkbox" name="dis" ${l.is_disabled?'checked':''}> Suspend this account (view only)</label>
       <small class="muted">Use this for free trials or corrections. For GCash payments, use Approve in Payments instead.</small>
       <button class="btn">💾 Save</button>
-    </form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
+    </form>
+    <button class="btn danger" onclick="deleteLandlord(${id})">🗑 Delete landlord</button>
+    <button class="btn ghost" onclick="closeModal()">Cancel</button>`);
   const f=document.getElementById('mgF');
   window.addTime = days => {
     const base = f.exp.value && new Date(f.exp.value) > new Date() ? new Date(f.exp.value+'T00:00:00') : new Date();
@@ -137,6 +139,27 @@ function manageLandlord(id){
     const { error } = await sb.rpc('admin_set_subscription',{ p_lid:id, p_plan:f.plan.value, p_cycle:f.cycle.value, p_expires:expires, p_disabled:f.dis.checked });
     if(error) return toast(error.message,'bad');
     closeModal(); toast('Saved ✓'); await loadAdmin(); render();
+  };
+}
+
+function deleteLandlord(id){
+  const l=A.landlords.find(x=>x.landlord_id===id);
+  openModal(`<h3>🗑 Delete ${esc(l.business_name)}?</h3>
+    <div class="banner lock"><div>This permanently deletes:<br>
+      <small>• the landlord login <b>@${esc(l.owner_username||'')}</b><br>
+      • ${l.units} unit(s), ${l.readings} bill(s), main bills and payment records<br>
+      • ${l.tenants} tenant login(s)</small><br><b>This cannot be undone.</b></div></div>
+    <form id="delF" class="form">
+      <label><span>Type <b>DELETE</b> to confirm</span><input name="c" autocomplete="off" autocapitalize="characters"></label>
+      <button class="btn danger" id="delBtn">🗑 Delete permanently</button>
+    </form><button class="btn ghost" onclick="manageLandlord(${id})">Cancel</button>`);
+  document.getElementById('delF').onsubmit = async e=>{
+    e.preventDefault();
+    if(e.target.c.value.trim().toUpperCase()!=='DELETE') return toast('Type DELETE to confirm.','bad');
+    const btn=document.getElementById('delBtn'); busy(btn,true,'Deleting…');
+    const { error } = await sb.rpc('admin_delete_landlord',{ p_lid:id });
+    if(error){ busy(btn,false,'🗑 Delete permanently'); return toast(error.message,'bad'); }
+    closeModal(); toast('Landlord deleted'); await loadAdmin(); render();
   };
 }
 

@@ -480,6 +480,25 @@ begin
 end;
 $$;
 
+-- Super Admin deletes a landlord: units, readings, main bills and payments go with it,
+-- plus the tenant logins and the landlord's own login (never a Super Admin's login).
+create or replace function public.admin_delete_landlord(p_lid bigint)
+returns void language plpgsql security definer set search_path = public, auth as $$
+declare v_owner uuid;
+begin
+  if not public.is_super() then raise exception 'Super Admin only.'; end if;
+  select owner_id into v_owner from public.landlords where id = p_lid;
+  if not found then raise exception 'Landlord not found.'; end if;
+  delete from auth.users where id in
+    (select id from public.profiles where landlord_id = p_lid and role = 'tenant');
+  delete from public.landlords where id = p_lid;
+  if v_owner is not null and not exists
+     (select 1 from public.profiles where id = v_owner and role = 'super_admin') then
+    delete from auth.users where id = v_owner;
+  end if;
+end;
+$$;
+
 -- Super Admin: one row per landlord with counts
 create or replace function public.admin_overview()
 returns table (
@@ -667,7 +686,7 @@ grant execute on function
   public.submit_payment(text, text, text, text, text),
   public.approve_payment(bigint), public.reject_payment(bigint, text),
   public.admin_set_subscription(bigint, text, text, timestamptz, boolean),
-  public.admin_overview()
+  public.admin_overview(), public.admin_delete_landlord(bigint)
 to authenticated;
 grant execute on function public.username_available(text) to anon, authenticated;
 revoke execute on function public.notify_expiring() from public, anon, authenticated;
