@@ -635,6 +635,45 @@ create policy push_own on public.push_subscriptions for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- =====================================================================
+-- 7) TABLE + FUNCTION PERMISSIONS
+--    New Supabase projects no longer grant these automatically.
+--    Row Level Security above still decides WHICH rows each person sees.
+-- =====================================================================
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables    in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant usage, select on all sequences in schema public to authenticated;
+
+grant select on public.plans to anon, authenticated;
+grant select on public.app_settings to authenticated;
+grant update (gcash_number, gcash_name, announcement, updated_at) on public.app_settings to authenticated;
+grant select on public.landlords to authenticated;
+grant update (business_name, contact_phone, address, rate_mode, fixed_rate) on public.landlords to authenticated;
+grant select on public.profiles to authenticated;
+grant update (full_name, phone) on public.profiles to authenticated;
+grant select, insert, update, delete on public.units      to authenticated;
+grant select, insert, update, delete on public.main_bills to authenticated;
+grant select, insert, update, delete on public.readings   to authenticated;
+grant select on public.payments to authenticated;
+grant select, delete on public.notifications to authenticated;
+grant update (is_read) on public.notifications to authenticated;
+grant select, insert, update, delete on public.push_subscriptions to authenticated;
+
+grant execute on function
+  public.is_super(), public.my_role(), public.my_landlord(), public.my_unit(),
+  public.owns_landlord(bigint), public.landlord_active(bigint), public.can_edit(bigint),
+  public.period_label(date), public.peso(numeric),
+  public.link_tenant(uuid, bigint), public.remove_tenant(uuid),
+  public.submit_payment(text, text, text, text, text),
+  public.approve_payment(bigint), public.reject_payment(bigint, text),
+  public.admin_set_subscription(bigint, text, text, timestamptz, boolean),
+  public.admin_overview()
+to authenticated;
+grant execute on function public.username_available(text) to anon, authenticated;
+revoke execute on function public.notify_expiring() from public, anon, authenticated;
+grant execute on function public.notify_expiring() to service_role;
+
+-- =====================================================================
 --  AFTER you sign up on the website as yourself (choose "I'm a landlord"
 --  or create a user in Authentication → Users), make yourself
 --  Super Admin ONCE (change 'ernie' to your username):
