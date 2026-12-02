@@ -1,5 +1,5 @@
 /* =====================================================================
-   TUNDRAVOLT SaaS — SUPER ADMIN pages (Ernie)
+   TUNDRAVOLT SaaS — SUPER ADMIN pages
    Overview · Payments · Landlords · Settings
    ===================================================================== */
 const A = { landlords:[], payments:[], q:'', filter:'all' };

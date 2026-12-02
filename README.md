@@ -8,7 +8,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 
 | Who | What they can do |
 |---|---|
-| **Super Admin** (Ernie) | Sees all landlords, approves GCash payments, sets plans and expiry dates, suspends accounts, edits the GCash number and announcement |
+| **Super Admin** (you) | Sees all landlords, approves GCash payments, sets plans and expiry dates, suspends accounts, edits the GCash number and announcement |
 | **Landlord** | Sees only their own units, tenants and bills. Enters readings and main bills, marks bills paid, prints slips, creates tenant logins, pays for a plan |
 | **Tenant** | View only: their own unit's latest bill, unpaid balance, kWh chart, history and slips |
 
@@ -109,7 +109,7 @@ In-app notifications (🔔 in the top bar) work right away. Phone push notificat
 4. **📜 Bills**: pick a month to see totals, common-area/loss kWh, and **🖨 Print all slips**. Mark bills paid.
 5. **💳 Plan**: upgrade or renew by GCash.
 
-**Super Admin (Ernie)**
+**Super Admin (you)**
 - **💸 Payments**: check the reference number and amount in your GCash history, then **Approve** or **Reject** (with a reason).
 - **🏢 Landlords**: search, see usage, and **Manage plan** (free trial with +7 days, corrections, suspend).
 - **📊 Overview**: revenue, active and expired accounts, plans ending soon.
@@ -121,4 +121,4 @@ In-app notifications (🔔 in the top bar) work right away. Phone push notificat
 - Usernames are unique across all landlords and tenants.
 
 ---
-Developed by Ernie Jhun Tundaan · © All rights reserved.
+Developed by Tundra Digital · © 2026 All rights reserved.

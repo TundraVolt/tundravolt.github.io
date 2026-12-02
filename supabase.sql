@@ -26,11 +26,11 @@ on conflict (code) do update set
   name = excluded.name, unit_limit = excluded.unit_limit,
   price_monthly = excluded.price_monthly, price_yearly = excluded.price_yearly, sort = excluded.sort;
 
--- One-row app settings, edited by the Super Admin (Ernie)
+-- One-row app settings, edited by the Super Admin
 create table if not exists public.app_settings (
   id            int primary key default 1 check (id = 1),
   gcash_number  text default '09XX XXX XXXX',
-  gcash_name    text default 'Ernie Jhun Tundaan',
+  gcash_name    text default 'Tundra Digital',
   announcement  text,
   updated_at    timestamptz not null default now()
 );

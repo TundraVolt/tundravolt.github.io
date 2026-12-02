@@ -16,7 +16,7 @@ const VAPID_PUBLIC_KEY  = "PASTE_YOUR_VAPID_PUBLIC_KEY";
 const EMAIL_DOMAIN      = "tundravolt-users.app";
 
 const APP_NAME = "TundraVolt";
-const CREDIT   = "Developed by Ernie Jhun Tundaan · © All rights reserved.";
+const CREDIT   = "Developed by Tundra Digital · © 2026 All rights reserved.";
 
 // Your contact, shown to landlords who need help (forgot password, payment questions)
-const SUPPORT_CONTACT = "Ernie Jhun Tundaan (TundraVolt)";
+const SUPPORT_CONTACT = "TundraVolt Support (Tundra Digital)";
