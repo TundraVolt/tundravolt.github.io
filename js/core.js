@@ -246,7 +246,7 @@ function renderLanding(){
       <button class="${landingCycle==='yearly'?'on':''}" onclick="landingCycle='yearly';renderLanding()">Yearly · 2 months free</button></div></div>
     <div class="plans">${S.plans.map(p=>`<div class="plan ${p.code==='basic'?'pop':''}"><h3>${esc(p.name)}</h3>${priceBlock(p,landingCycle)}${planFeatures(p)}
       <button class="btn ${p.code==='basic'?'':'ghost'}" onclick="renderAuth('signup')">${p.code==='free'?'Start free':'Start free, upgrade anytime'}</button></div>`).join('')}</div>
-    <p class="muted" style="text-align:center;margin-top:14px"><small>Pay by GCash. Your plan is activated after the payment is checked.</small></p>
+    <p class="muted" style="text-align:center;margin-top:14px"><small>Pay by bank transfer (InstaPay / PESONet). Your plan is activated after the payment is checked.</small></p>
     <p class="credit">⚡ ${APP_NAME} · ${CREDIT}</p></main>`;
 }
 

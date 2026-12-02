@@ -109,8 +109,8 @@ input[type=date],input[type=month]{min-width:0;max-width:100%}
 .plan .price{font-size:1.9rem;font-weight:800;color:var(--volt)} .plan .price span{font-size:.85rem;color:var(--muted);font-weight:500}
 .plan ul{margin:0;padding-left:18px;color:var(--muted);font-size:.9rem;line-height:1.6}
 .plan .btn{margin-top:auto}
-.gcash{background:#0a3a8c;border-radius:14px;padding:14px;color:#fff;text-align:center;margin:10px 0}
-.gcash b{font-size:1.4rem;letter-spacing:.05em}
+.bankbox{background:linear-gradient(135deg,#123a6b,#0d2a4f);border:1px solid #224a86;border-radius:14px;padding:14px;color:#fff;text-align:center;margin:10px 0}
+.bankbox b{font-size:1.35rem;letter-spacing:.06em;font-family:ui-monospace,Consolas,monospace}
 
 /* landing */
 .landing-hero{text-align:center;padding:36px 16px 10px}

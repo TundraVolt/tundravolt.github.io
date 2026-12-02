@@ -33,7 +33,7 @@ function viewAHome(){
   const soon=ls.filter(l=>l.plan!=='free'&&l.active&&daysLeft(l.expires_at)<=7).sort((a,b)=>new Date(a.expires_at)-new Date(b.expires_at));
   const byPlan=S.plans.map(p=>[p, ls.filter(l=>l.plan===p.code).length]);
   return `
-    ${pend.length?`<div class="banner warn"><div><b>💸 ${pend.length} GCash payment${pend.length>1?'s':''} to check</b></div><button class="btn sm" onclick="setTab('payments')">Review</button></div>`:''}
+    ${pend.length?`<div class="banner warn"><div><b>💸 ${pend.length} bank transfer${pend.length>1?'s':''} to check</b></div><button class="btn sm" onclick="setTab('payments')">Review</button></div>`:''}
     <div class="card hero"><small class="muted">Revenue this month (approved)</small><div class="big">${peso(monthRev)}</div>
       <small class="muted">All time: <b>${peso(sum(approved,'amount'))}</b> · ${approved.length} payment(s)</small></div>
     <div class="stats four">
@@ -52,15 +52,15 @@ function viewAPayments(){
   return `<h3 class="section-title">⏳ Waiting for approval (${pend.length})</h3>
     ${pend.map(p=>`<div class="card"><div class="row between gap"><div><b>${esc(lName(p.landlord_id))}</b><br>
         <small class="muted">${esc(planOf(p.plan).name)} · ${p.billing_cycle} · sent ${timeAgo(p.created_at)}</small></div><b class="amt">${peso(p.amount)}</b></div>
-      <div class="list-item"><span class="muted">GCash ref</span><b style="font-family:ui-monospace,monospace">${esc(p.gcash_ref)}</b></div>
-      <div class="list-item"><span class="muted">Sender</span><span>${esc(p.sender_name||'—')} ${p.sender_number?'· '+esc(p.sender_number):''}</span></div>
-      <small class="muted">Check your GCash history for this reference number and amount before approving.</small>
+      <div class="list-item"><span class="muted">Reference no.</span><b style="font-family:ui-monospace,monospace">${esc(p.ref_no)}</b></div>
+      <div class="list-item"><span class="muted">Sender</span><span>${esc(p.sender_name||'—')} ${p.sender_number?'· from '+esc(p.sender_number):''}</span></div>
+      <small class="muted">Check your bank app for this reference number and amount before approving.</small>
       <div class="row gap" style="margin-top:10px"><button class="btn ok big" onclick="approvePay(${p.id})">✅ Approve</button><button class="btn danger" onclick="rejectPay(${p.id})">❌ Reject</button></div></div>`).join('')
       || '<div class="card muted">Nothing to check. 🎉</div>'}
     <h3 class="section-title">🧾 History</h3>
     <div class="card scroll-x"><table class="tbl"><tr><th>Date</th><th>Landlord</th><th>Plan</th><th>Amount</th><th>Ref</th><th>Status</th></tr>
       ${done.map(p=>`<tr><td>${dateLabel(p.created_at)}</td><td>${esc(lName(p.landlord_id))}</td><td>${esc(planOf(p.plan).name)} ${p.billing_cycle==='yearly'?'(yr)':'(mo)'}</td>
-        <td>${peso(p.amount)}</td><td>${esc(p.gcash_ref)}</td><td><span class="badge ${p.status==='approved'?'ok':'bad'}">${p.status.toUpperCase()}</span>${p.admin_note?`<br><small class="muted">${esc(p.admin_note)}</small>`:''}</td></tr>`).join('')
+        <td>${peso(p.amount)}</td><td>${esc(p.ref_no)}</td><td><span class="badge ${p.status==='approved'?'ok':'bad'}">${p.status.toUpperCase()}</span>${p.admin_note?`<br><small class="muted">${esc(p.admin_note)}</small>`:''}</td></tr>`).join('')
         || '<tr><td colspan="6" class="muted">None yet.</td></tr>'}</table></div>`;
 }
 async function approvePay(id){
@@ -72,7 +72,7 @@ async function approvePay(id){
 }
 function rejectPay(id){
   openModal(`<h3>❌ Reject payment</h3><form id="rjF" class="form">
-      <label>Reason (the landlord will see this)<input name="note" placeholder="e.g. Reference number not found in GCash"></label>
+      <label>Reason (the landlord will see this)<input name="note" placeholder="e.g. Reference number not found in my bank"></label>
       <button class="btn danger">Reject</button></form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
   document.getElementById('rjF').onsubmit = async e=>{
     e.preventDefault();
@@ -120,7 +120,7 @@ function manageLandlord(id){
       <label>Expiry date (paid plans)<input type="date" name="exp" value="${exp}"></label>
       <div class="row gap wrapf"><button type="button" class="btn sm ghost" onclick="addTime(30)">+30 days</button><button type="button" class="btn sm ghost" onclick="addTime(7)">+7 days (trial)</button><button type="button" class="btn sm ghost" onclick="addTime(365)">+1 year</button></div>
       <label class="check"><input type="checkbox" name="dis" ${l.is_disabled?'checked':''}> Suspend this account (view only)</label>
-      <small class="muted">Use this for free trials or corrections. For GCash payments, use Approve in Payments instead.</small>
+      <small class="muted">Use this for free trials or corrections. For bank transfers, use Approve in Payments instead.</small>
       <button class="btn">💾 Save</button>
     </form>
     <button class="btn danger" onclick="deleteLandlord(${id})">🗑 Delete landlord</button>
@@ -167,10 +167,12 @@ function deleteLandlord(id){
 function viewASettings(){
   const s=S.settings;
   return `<div id="notifBox"></div>
-    <div class="card"><h3>💳 GCash for subscriptions</h3>
+    <div class="card"><h3>🏦 Bank account for subscriptions</h3>
     <form id="setF" class="form">
-      <div class="two"><label>GCash number<input name="gcash_number" value="${esc(s.gcash_number||'')}" inputmode="tel"></label>
-        <label>GCash account name<input name="gcash_name" value="${esc(s.gcash_name||'')}"></label></div>
+      <label>Bank name<input name="bank_name" value="${esc(s.bank_name||'')}" placeholder="e.g. BDO, BPI, Landbank"></label>
+      <div class="two"><label>Account name<input name="bank_account_name" value="${esc(s.bank_account_name||'')}"></label>
+        <label>Account number<input name="bank_account_number" value="${esc(s.bank_account_number||'')}" inputmode="numeric"></label></div>
+      <label>Extra payment instructions (optional)<input name="payment_note" value="${esc(s.payment_note||'')}" placeholder="e.g. Send a screenshot to our Facebook page too"></label>
       <label>Announcement to all landlords (optional)<textarea name="announcement" placeholder="e.g. New feature: print all slips at once!">${esc(s.announcement||'')}</textarea></label>
       <button class="btn">💾 Save</button>
     </form></div>
@@ -183,13 +185,15 @@ function viewASettings(){
       <button class="btn ghost">Save profile</button></form></div>`;
 }
 function bindASettings(){
-  notifCard('Get a notification when a landlord signs up or sends a GCash payment.');
+  notifCard('Get a notification when a landlord signs up or sends a bank transfer.');
   document.getElementById('setF').onsubmit = async e=>{
     e.preventDefault(); const f=e.target;
-    const { error } = await sb.from('app_settings').update({ gcash_number:f.gcash_number.value.trim(), gcash_name:f.gcash_name.value.trim(),
-      announcement:f.announcement.value.trim()||null, updated_at:new Date().toISOString() }).eq('id',1);
+    const vals = { bank_name:f.bank_name.value.trim(), bank_account_name:f.bank_account_name.value.trim(),
+      bank_account_number:f.bank_account_number.value.trim(), payment_note:f.payment_note.value.trim()||null,
+      announcement:f.announcement.value.trim()||null };
+    const { error } = await sb.from('app_settings').update({ ...vals, updated_at:new Date().toISOString() }).eq('id',1);
     if(error) return toast(error.message,'bad');
-    S.settings={...S.settings, gcash_number:f.gcash_number.value.trim(), gcash_name:f.gcash_name.value.trim(), announcement:f.announcement.value.trim()||null};
+    S.settings={...S.settings, ...vals};
     toast('Saved ✓');
   };
   document.getElementById('profForm').onsubmit = saveProfile;

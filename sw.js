@@ -1,8 +1,8 @@
 /* TundraVolt service worker: app shell cache + push notifications + icon badge.
    It never stores bills or logins; those always come live from Supabase. */
-const CACHE = 'tundravolt-saas-v3';
-const SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=3',
-  './js/config.js?v=3', './js/core.js?v=3', './js/landlord.js?v=3', './js/tenant.js?v=3', './js/admin.js?v=3',
+const CACHE = 'tundravolt-saas-v4';
+const SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=4',
+  './js/config.js?v=4', './js/core.js?v=4', './js/landlord.js?v=4', './js/tenant.js?v=4', './js/admin.js?v=4',
   './icons/icon-192.png', './icons/icon-512.png', './icons/badge-96.png'];
 
 self.addEventListener('install', e => {

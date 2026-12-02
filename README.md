@@ -8,7 +8,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 
 | Who | What they can do |
 |---|---|
-| **Super Admin** (you) | Sees all landlords, approves GCash payments, sets plans and expiry dates, suspends accounts, edits the GCash number and announcement |
+| **Super Admin** (you) | Sees all landlords, approves bank transfer payments, sets plans and expiry dates, suspends accounts, edits the bank account and announcement |
 | **Landlord** | Sees only their own units, tenants and bills. Enters readings and main bills, marks bills paid, prints slips, creates tenant logins, pays for a plan |
 | **Tenant** | View only: their own unit's latest bill, unpaid balance, kWh chart, history and slips |
 
@@ -21,7 +21,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 
 - The database enforces the unit limit, so a landlord cannot add more units than the plan allows.
 - When a paid plan **expires**, the landlord can still view everything, but **editing is locked** until they renew. Free never expires.
-- Payments are **manual GCash**: the landlord sends money, types the reference number, and the Super Admin approves it. Approving adds 1 month or 1 year to the current expiry date. Prices always come from the `plans` table, never from the browser.
+- Payments are **manual bank transfer**: the landlord sends money (InstaPay / PESONet from any bank, GCash or Maya), types the reference number, and the Super Admin approves it. Approving adds 1 month or 1 year to the current expiry date. Prices always come from the `plans` table, never from the browser.
 
 ### Rate modes
 - **Fixed rate:** one ₱/kWh set by the landlord.
@@ -67,7 +67,7 @@ Repo **Settings → Pages** → Source: *Deploy from a branch* → `main` / `(ro
    ```sql
    update public.profiles set role = 'super_admin' where username = 'ernie';
    ```
-3. Log out and back in. You now see the **Super Admin** page. Open **⚙️ Settings** and enter your **GCash number and name**. Landlords see these when they pay.
+3. Log out and back in. You now see the **Super Admin** page. Open **⚙️ Settings** and enter your **bank name, account name and account number**. Landlords see these when they pay.
 
 ### 6. Keep Supabase awake
 Already set up: GitHub pings the project every 3 days. To test it: **Actions → Keep Supabase awake → Run workflow**.
@@ -93,7 +93,7 @@ In-app notifications (🔔 in the top bar) work right away. Phone push notificat
 | Event | Who is notified |
 |---|---|
 | New bill posted | Tenant logins of that unit |
-| GCash payment submitted | Super Admin |
+| Bank transfer submitted | Super Admin |
 | New landlord sign-up | Super Admin |
 | Payment approved / rejected | Landlord |
 | Plan ends in 3 days, 1 day, today, or ended yesterday | Landlord (daily, 8 AM) |
@@ -107,10 +107,10 @@ In-app notifications (🔔 in the top bar) work right away. Phone push notificat
 2. **🏢 Units**: add rooms. Optionally **Create tenant login** for each and send the tenant the screenshot.
 3. Every month, **➕ Reading**: the previous reading fills in automatically. In main-bill mode, enter the main bill first (the form asks for it). **Save & next unit** moves through all units quickly.
 4. **📜 Bills**: pick a month to see totals, common-area/loss kWh, and **🖨 Print all slips**. Mark bills paid.
-5. **💳 Plan**: upgrade or renew by GCash.
+5. **💳 Plan**: upgrade or renew by bank transfer.
 
 **Super Admin (you)**
-- **💸 Payments**: check the reference number and amount in your GCash history, then **Approve** or **Reject** (with a reason).
+- **💸 Payments**: check the reference number and amount in your bank app, then **Approve** or **Reject** (with a reason).
 - **🏢 Landlords**: search, see usage, and **Manage plan** (free trial with +7 days, corrections, suspend).
 - **📊 Overview**: revenue, active and expired accounts, plans ending soon.
 

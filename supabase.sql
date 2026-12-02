@@ -29,8 +29,10 @@ on conflict (code) do update set
 -- One-row app settings, edited by the Super Admin
 create table if not exists public.app_settings (
   id            int primary key default 1 check (id = 1),
-  gcash_number  text default '09XX XXX XXXX',
-  gcash_name    text default 'Tundra Digital',
+  bank_name            text default 'Your bank',
+  bank_account_name    text default 'Tundra Digital',
+  bank_account_number  text default '0000 0000 0000',
+  payment_note         text,
   announcement  text,
   updated_at    timestamptz not null default now()
 );
@@ -113,14 +115,14 @@ create table if not exists public.readings (
 );
 create index if not exists readings_landlord_idx on public.readings(landlord_id, billing_month);
 
--- Subscription payments sent by GCash, approved by the Super Admin
+-- Subscription payments sent by bank transfer, approved by the Super Admin
 create table if not exists public.payments (
   id             bigint generated always as identity primary key,
   landlord_id    bigint not null references public.landlords(id) on delete cascade,
   plan           text not null references public.plans(code),
   billing_cycle  text not null check (billing_cycle in ('monthly','yearly')),
   amount         numeric(10,2) not null,
-  gcash_ref      text not null,
+  ref_no         text not null,
   sender_name    text,
   sender_number  text,
   status         text not null default 'pending' check (status in ('pending','approved','rejected')),
@@ -129,8 +131,22 @@ create table if not exists public.payments (
   reviewed_at    timestamptz,
   reviewed_by    uuid references auth.users(id) on delete set null
 );
--- The same GCash reference number cannot be used twice (unless it was rejected)
-create unique index if not exists payments_ref_unique on public.payments(gcash_ref) where status <> 'rejected';
+-- Upgrade from the first version (GCash → bank transfer). Safe to run again.
+alter table public.app_settings add column if not exists bank_name text default 'Your bank';
+alter table public.app_settings add column if not exists bank_account_name text default 'Tundra Digital';
+alter table public.app_settings add column if not exists bank_account_number text default '0000 0000 0000';
+alter table public.app_settings add column if not exists payment_note text;
+alter table public.app_settings drop column if exists gcash_number;
+alter table public.app_settings drop column if exists gcash_name;
+do $$ begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'payments' and column_name = 'gcash_ref') then
+    alter table public.payments rename column gcash_ref to ref_no;
+  end if;
+end $$;
+
+-- The same reference number cannot be used twice (unless it was rejected)
+create unique index if not exists payments_ref_unique on public.payments(ref_no) where status <> 'rejected';
 
 -- In-app notifications (the push function sends each new row to the phone)
 create table if not exists public.notifications (
@@ -361,8 +377,8 @@ begin
   select name into v_plan from public.plans where code = new.plan;
   if tg_op = 'INSERT' then
     insert into public.notifications (user_id, title, body, url)
-    select p.id, '💸 GCash payment to check',
-           v_biz || ' · ' || v_plan || ' ' || new.billing_cycle || ' · ' || public.peso(new.amount) || ' · Ref ' || new.gcash_ref,
+    select p.id, '💸 Bank transfer to check',
+           v_biz || ' · ' || v_plan || ' ' || new.billing_cycle || ' · ' || public.peso(new.amount) || ' · Ref ' || new.ref_no,
            './#admin'
     from public.profiles p where p.role = 'super_admin';
   elsif new.status is distinct from old.status and new.status in ('approved','rejected') and v_owner is not null then
@@ -372,7 +388,7 @@ begin
       case when new.status = 'approved'
         then v_plan || ' plan is active until ' ||
              to_char((select expires_at from public.landlords where id = new.landlord_id) at time zone 'Asia/Manila', 'FMMon DD, YYYY')
-        else 'Ref ' || new.gcash_ref || coalesce(' · ' || new.admin_note, '') end,
+        else 'Ref ' || new.ref_no || coalesce(' · ' || new.admin_note, '') end,
       './#plan');
   end if;
   return new;
@@ -416,7 +432,7 @@ begin
 end;
 $$;
 
--- Landlord sends a GCash payment for review. The amount always comes from the plans table.
+-- Landlord sends a bank transfer for review. The amount always comes from the plans table.
 create or replace function public.submit_payment(p_plan text, p_cycle text, p_ref text, p_sender text, p_number text)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare v_lid bigint := public.my_landlord(); v_amount numeric; v_id bigint;
@@ -426,16 +442,16 @@ begin
   select case when p_cycle = 'yearly' then price_yearly else price_monthly end into v_amount
   from public.plans where code = p_plan and price_monthly > 0;
   if v_amount is null then raise exception 'Choose a paid plan.'; end if;
-  if length(regexp_replace(coalesce(p_ref,''), '\s', '', 'g')) < 6 then raise exception 'Enter the GCash reference number.'; end if;
+  if length(regexp_replace(coalesce(p_ref,''), '\s', '', 'g')) < 6 then raise exception 'Enter the transfer reference number.'; end if;
   if exists (select 1 from public.payments where landlord_id = v_lid and status = 'pending') then
     raise exception 'You already have a payment waiting for approval.';
   end if;
-  insert into public.payments (landlord_id, plan, billing_cycle, amount, gcash_ref, sender_name, sender_number)
+  insert into public.payments (landlord_id, plan, billing_cycle, amount, ref_no, sender_name, sender_number)
   values (v_lid, p_plan, p_cycle, v_amount, regexp_replace(p_ref, '\s', '', 'g'), nullif(trim(p_sender),''), nullif(trim(p_number),''))
   returning id into v_id;
   return v_id;
 exception when unique_violation then
-  raise exception 'That GCash reference number was already used.';
+  raise exception 'That reference number was already used.';
 end;
 $$;
 
@@ -665,7 +681,7 @@ grant usage, select on all sequences in schema public to authenticated;
 
 grant select on public.plans to anon, authenticated;
 grant select on public.app_settings to authenticated;
-grant update (gcash_number, gcash_name, announcement, updated_at) on public.app_settings to authenticated;
+grant update (bank_name, bank_account_name, bank_account_number, payment_note, announcement, updated_at) on public.app_settings to authenticated;
 grant select on public.landlords to authenticated;
 grant update (business_name, contact_phone, address, rate_mode, fixed_rate) on public.landlords to authenticated;
 grant select on public.profiles to authenticated;

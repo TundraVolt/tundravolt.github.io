@@ -40,7 +40,7 @@ function subBanner(){
     ${tab!=='plan'?'<button class="btn sm" onclick="setTab(\'plan\')">Renew</button>':''}</div>`;
   else if(L.plan!=='free' && d!==null && d<=7) html+=`<div class="banner warn"><div><b>⏰ ${esc(pl.name)} plan ends in ${d} day${d===1?'':'s'}</b><br><small>${dateLabel(L.expires_at)}</small></div>
     ${tab!=='plan'?'<button class="btn sm" onclick="setTab(\'plan\')">Renew</button>':''}</div>`;
-  if(pend) html+=`<div class="banner info"><div><b>⏳ Payment waiting for approval</b><br><small>${esc(planOf(pend.plan).name)} ${pend.billing_cycle} · ${peso(pend.amount)} · Ref ${esc(pend.gcash_ref)}</small></div></div>`;
+  if(pend) html+=`<div class="banner info"><div><b>⏳ Payment waiting for approval</b><br><small>${esc(planOf(pend.plan).name)} ${pend.billing_cycle} · ${peso(pend.amount)} · Ref ${esc(pend.ref_no)}</small></div></div>`;
   return html;
 }
 
@@ -386,7 +386,7 @@ async function removeTenant(pid){
   toast('Tenant login removed'); await loadLandlord(); render();
 }
 
-/* ---------- PLAN + GCASH PAYMENT ---------- */
+/* ---------- PLAN + BANK TRANSFER PAYMENT ---------- */
 function viewPlan(){
   const L=S.landlord, cur=planOf(L.plan), d=daysLeft(L.expires_at), pend=S.payments.find(p=>p.status==='pending');
   const status = L.is_disabled ? '<span class="badge bad">SUSPENDED</span>'
@@ -409,20 +409,24 @@ function viewPlan(){
     <p class="muted" style="text-align:center"><small>Renewing early adds the time to your current expiry date. When a plan expires, your data stays safe but editing is locked until you renew.</small></p>
     <div class="card"><h3>🧾 Payment history</h3>
       ${S.payments.map(p=>`<div class="list-item"><div><b>${esc(planOf(p.plan).name)} · ${p.billing_cycle}</b> · ${peso(p.amount)}<br>
-        <small class="muted">Ref ${esc(p.gcash_ref)} · ${dateLabel(p.created_at)}${p.admin_note?' · '+esc(p.admin_note):''}</small></div>
+        <small class="muted">Ref ${esc(p.ref_no)} · ${dateLabel(p.created_at)}${p.admin_note?' · '+esc(p.admin_note):''}</small></div>
         <span class="badge ${p.status==='approved'?'ok':p.status==='rejected'?'bad':'volt'}">${p.status.toUpperCase()}</span></div>`).join('') || '<p class="muted">No payments yet.</p>'}</div>`;
 }
 function payForm(code, cycle){
   const p=planOf(code), amount = cycle==='yearly' ? p.price_yearly : p.price_monthly;
   openModal(`<h3>💳 ${esc(p.name)} · ${cycle==='yearly'?'1 year':'1 month'}</h3>
-    <ol class="muted" style="padding-left:18px;line-height:1.6"><li>Open GCash and <b>Send Money</b> to:</li></ol>
-    <div class="gcash"><small>GCash</small><br><b>${esc(S.settings.gcash_number||'—')}</b><br>${esc(S.settings.gcash_name||'')}<br>
+    <ol class="muted" style="padding-left:18px;line-height:1.6"><li><b>Transfer exactly ${peso(amount)}</b> to this bank account:</li></ol>
+    <div class="bankbox"><small>${esc(S.settings.bank_name||'Bank')}</small><br>
+      <b>${esc(S.settings.bank_account_number||'—')}</b>
+      <button type="button" class="btn sm ghost" style="margin-left:6px" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(String(S.settings.bank_account_number||'').replace(/\s/g,''))}').then(()=>toast('Account number copied ✓'))">Copy</button><br>
+      ${esc(S.settings.bank_account_name||'')}<br>
       <span style="font-size:1.3rem;font-weight:800">${peso(amount)}</span></div>
-    <ol class="muted" start="2" style="padding-left:18px;line-height:1.6"><li>Copy the <b>Reference No.</b> from the GCash receipt.</li><li>Fill in below and submit. Your plan is activated after the payment is checked.</li></ol>
+    <small class="muted">You can send from any bank app, GCash or Maya using InstaPay or PESONet.${S.settings.payment_note?'<br>'+esc(S.settings.payment_note):''}</small>
+    <ol class="muted" start="2" style="padding-left:18px;line-height:1.6"><li>Copy the <b>Reference No.</b> from your transfer receipt.</li><li>Fill in below and submit. Your plan is activated after the payment is checked.</li></ol>
     <form id="payF" class="form">
-      <label>GCash reference no.<input name="ref" required inputmode="numeric" placeholder="e.g. 1012 345 678901"></label>
+      <label>Transfer reference no.<input name="ref" required autocapitalize="characters" placeholder="from your receipt"></label>
       <div class="two"><label>Sender name<input name="sender" value="${esc(me.full_name||'')}"></label>
-        <label>Sender GCash no.<input name="num" inputmode="tel" value="${esc(me.phone||'')}"></label></div>
+        <label>Sent from (bank / e-wallet)<input name="num" placeholder="e.g. BDO, GCash, Maya"></label></div>
       <button class="btn" id="payBtn">Submit payment</button>
     </form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
   document.getElementById('payF').onsubmit = async e=>{
