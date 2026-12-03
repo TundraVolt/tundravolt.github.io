@@ -2,13 +2,15 @@
    TUNDRAHOME — SUPER ADMIN pages
    Overview · Payments · Landlords · Settings
    ===================================================================== */
-const A = { landlords:[], payments:[], q:'', filter:'all' };
+const A = { landlords:[], payments:[], discounts:[], q:'', filter:'all' };
 
 async function loadAdmin(){
-  const [o,p] = await Promise.all([
+  const [o,p,d] = await Promise.all([
     sb.rpc('admin_overview'),
-    sb.from('payments').select('*').order('created_at',{ascending:false}).limit(500)
+    sb.from('payments').select('*').order('created_at',{ascending:false}).limit(500),
+    sb.from('discounts').select('*').order('created_at',{ascending:false})
   ]);
+  A.discounts=d.data||[];
   if(o.error) toast('Load error: '+o.error.message,'bad');
   if(p.error) toast('Load error: '+p.error.message,'bad');
   A.landlords=o.data||[]; A.payments=p.data||[];
@@ -18,8 +20,8 @@ const lStatus = l => l.is_disabled ? ['SUSPENDED','bad'] : !l.active ? ['EXPIRED
 
 function renderAdmin(){
   const pending=A.payments.filter(p=>p.status==='pending').length;
-  const views={ home:viewAHome, payments:viewAPayments, landlords:viewALandlords, settings:viewASettings };
-  const nav=[['home','📊','Overview'],['payments','💸',pending?`Payments (${pending})`:'Payments'],['landlords','🏢','Landlords'],['settings','⚙️','Settings']];
+  const views={ home:viewAHome, payments:viewAPayments, landlords:viewALandlords, promos:viewAPromos, settings:viewASettings };
+  const nav=[['home','📊','Overview'],['payments','💸',pending?`Payments (${pending})`:'Payments'],['landlords','🏢','Landlords'],['promos','🎁','Discounts'],['settings','⚙️','Settings']];
   app.innerHTML = shell((views[tab]||viewAHome)(), 'Super Admin · '+(me.full_name||me.username), nav);
   if(tab==='landlords') drawLandlordList();
   if(tab==='settings') bindASettings();
@@ -52,6 +54,7 @@ function viewAPayments(){
   return `<h3 class="section-title">⏳ Waiting for approval (${pend.length})</h3>
     ${pend.map(p=>`<div class="card"><div class="row between gap"><div><b>${esc(lName(p.landlord_id))}</b><br>
         <small class="muted">${esc(planOf(p.plan).name)} · ${p.billing_cycle} · sent ${timeAgo(p.created_at)}</small></div><b class="amt">${peso(p.amount)}</b></div>
+      ${Number(p.discount_amount)>0?`<div class="list-item"><span class="muted">Price ${peso(p.base_amount)} · 🎁 ${esc(p.discount_label||'Discount')}</span><span class="ok">− ${peso(p.discount_amount)}</span></div>`:''}
       <div class="list-item"><span class="muted">Reference no.</span><b style="font-family:ui-monospace,monospace">${esc(p.ref_no)}</b></div>
       <div class="list-item"><span class="muted">Sender</span><span>${esc(p.sender_name||'—')} ${p.sender_number?'· from '+esc(p.sender_number):''}</span></div>
       <small class="muted">Check your bank app for this reference number and amount before approving.</small>
@@ -60,7 +63,7 @@ function viewAPayments(){
     <h3 class="section-title">🧾 History</h3>
     <div class="card scroll-x"><table class="tbl"><tr><th>Date</th><th>Landlord</th><th>Plan</th><th>Amount</th><th>Ref</th><th>Status</th></tr>
       ${done.map(p=>`<tr><td>${dateLabel(p.created_at)}</td><td>${esc(lName(p.landlord_id))}</td><td>${esc(planOf(p.plan).name)} ${p.billing_cycle==='yearly'?'(yr)':'(mo)'}</td>
-        <td>${peso(p.amount)}</td><td>${esc(p.ref_no)}</td><td><span class="badge ${p.status==='approved'?'ok':'bad'}">${p.status.toUpperCase()}</span>${p.admin_note?`<br><small class="muted">${esc(p.admin_note)}</small>`:''}</td></tr>`).join('')
+        <td>${peso(p.amount)}${Number(p.discount_amount)>0?`<br><small class="ok">🎁 −${peso(p.discount_amount)}</small>`:''}</td><td>${esc(p.ref_no)}</td><td><span class="badge ${p.status==='approved'?'ok':'bad'}">${p.status.toUpperCase()}</span>${p.admin_note?`<br><small class="muted">${esc(p.admin_note)}</small>`:''}</td></tr>`).join('')
         || '<tr><td colspan="6" class="muted">None yet.</td></tr>'}</table></div>`;
 }
 async function approvePay(id){
@@ -123,6 +126,7 @@ function manageLandlord(id){
       <small class="muted">Use this for free trials or corrections. For bank transfers, use Approve in Payments instead.</small>
       <button class="btn">💾 Save</button>
     </form>
+    <button class="btn ghost" onclick="discountForm(${id})">🎁 Give a discount</button>
     <button class="btn danger" onclick="deleteLandlord(${id})">🗑 Delete landlord</button>
     <button class="btn ghost" onclick="closeModal()">Cancel</button>`);
   const f=document.getElementById('mgF');
@@ -161,6 +165,73 @@ function deleteLandlord(id){
     if(error){ busy(btn,false,'🗑 Delete permanently'); return toast(error.message,'bad'); }
     closeModal(); toast('Landlord deleted'); await loadAdmin(); render();
   };
+}
+
+/* ---------- DISCOUNTS ---------- */
+const dText = d => d.kind==='percent' ? `${Number(d.value)}% off` : `${peso(d.value)} off`;
+function dStatus(d){
+  const t=today();
+  if(!d.is_active) return ['OFF','muted'];
+  if(d.valid_until && d.valid_until < t) return ['ENDED','muted'];
+  if(d.valid_from > t) return ['STARTS '+dateLabel(d.valid_from),'info'];
+  return ['ACTIVE','ok'];
+}
+function viewAPromos(){
+  const uses = id => A.payments.filter(p=>p.discount_id===id && p.status!=='rejected');
+  return `<div class="card"><div class="row between gap wrapf"><div><h3>🎁 Discounts</h3>
+      <small class="muted">Discounts on landlords' subscription payments. The best one that applies is used automatically.</small></div>
+      <button class="btn sm" onclick="discountForm()">➕ New discount</button></div></div>
+    ${A.discounts.map(d=>{ const [st,cls]=dStatus(d), u=uses(d.id);
+      return `<div class="card"><div class="row between gap"><div class="grow">
+          <h3>${dText(d)} <small class="muted">· ${d.landlord_id?esc(lName(d.landlord_id)):'ALL landlords'}</small></h3>
+          <small class="muted">${d.once_per_landlord?'Next payment only':'Every payment while active'} · from ${dateLabel(d.valid_from)}${d.valid_until?' to '+dateLabel(d.valid_until):''}${d.label?' · '+esc(d.label):''}</small></div>
+          <span class="badge ${cls}">${st}</span></div>
+        <div class="list-item"><span class="muted">Used</span><b>${u.length}× · ${peso(sum(u,'discount_amount'))} given</b></div>
+        <div class="row gap wrapf" style="margin-top:8px">
+          <button class="btn sm ghost" onclick="toggleDiscount(${d.id})">${d.is_active?'⏸ Turn off':'▶️ Turn on'}</button>
+          <button class="btn sm danger" onclick="delDiscount(${d.id})">🗑 Delete</button></div></div>`; }).join('')
+      || '<div class="card muted">No discounts yet. Tap ➕ New discount.</div>'}`;
+}
+function discountForm(lid){
+  openModal(`<h3>🎁 New discount</h3>
+    <form id="dF" class="form">
+      <label>For<select name="who"><option value="">ALL landlords</option>
+        ${A.landlords.map(l=>`<option value="${l.landlord_id}" ${l.landlord_id===lid?'selected':''}>${esc(l.business_name)} (@${esc(l.owner_username||'')})</option>`).join('')}</select></label>
+      <div class="two"><label>Type<select name="kind"><option value="percent">Percent (%)</option><option value="amount">Fixed amount (₱)</option></select></label>
+        <label>Value<input type="number" name="value" step="0.01" min="0.01" inputmode="decimal" required placeholder="e.g. 2"></label></div>
+      <label>Reason (landlord sees this)<input name="label" placeholder="e.g. Thank you for referring a friend"></label>
+      <div class="two"><label>Starts<input type="date" name="from" required value="${today()}"></label>
+        <label>Ends (optional)<input type="date" name="until"></label></div>
+      <div class="choice">
+        <label><input type="radio" name="once" value="1" checked><div><b>Next payment only</b><br><small class="muted">Used once by each landlord.</small></div></label>
+        <label><input type="radio" name="once" value="0"><div><b>Every payment while active</b><br><small class="muted">Until the end date or until you turn it off.</small></div></label>
+      </div>
+      <small class="muted">The landlord gets a notification, and the Plan page shows the lower price.</small>
+      <button class="btn">Create discount</button>
+    </form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
+  const f=document.getElementById('dF');
+  f.onsubmit = async e=>{
+    e.preventDefault();
+    const v=+f.value.value;
+    if(f.kind.value==='percent' && v>100) return toast('Percent must be 100 or less.','bad');
+    if(f.until.value && f.until.value < f.from.value) return toast('End date is before the start date.','bad');
+    const { error } = await sb.from('discounts').insert({ landlord_id:f.who.value?+f.who.value:null, kind:f.kind.value, value:v,
+      label:f.label.value.trim()||null, valid_from:f.from.value, valid_until:f.until.value||null, once_per_landlord:f.once.value==='1', is_active:true });
+    if(error) return toast(error.message,'bad');
+    closeModal(); toast('Discount created ✓ Landlord(s) notified.'); await loadAdmin(); setTab('promos');
+  };
+}
+async function toggleDiscount(id){
+  const d=A.discounts.find(x=>x.id===id);
+  const { error } = await sb.from('discounts').update({ is_active:!d.is_active }).eq('id',id);
+  if(error) return toast(error.message,'bad');
+  toast(d.is_active?'Discount turned off':'Discount turned on'); await loadAdmin(); render();
+}
+async function delDiscount(id){
+  if(!confirm('Delete this discount? Payments that already used it keep their discounted amount.')) return;
+  const { error } = await sb.from('discounts').delete().eq('id',id);
+  if(error) return toast(error.message,'bad');
+  toast('Deleted'); await loadAdmin(); render();
 }
 
 /* ---------- SETTINGS ---------- */

@@ -212,6 +212,28 @@ end $$;
 -- The same reference number cannot be used twice (unless it was rejected)
 create unique index if not exists payments_ref_unique on public.payments(ref_no) where status <> 'rejected';
 
+-- Subscription discounts set by the Super Admin
+--   landlord_id null = for ALL landlords
+--   once_per_landlord = only the next payment (else every payment while active)
+create table if not exists public.discounts (
+  id                bigint generated always as identity primary key,
+  landlord_id       bigint references public.landlords(id) on delete cascade,
+  kind              text not null default 'percent' check (kind in ('percent','amount')),
+  value             numeric(10,2) not null check (value > 0),
+  label             text,
+  valid_from        date not null default current_date,
+  valid_until       date,
+  once_per_landlord boolean not null default true,
+  is_active         boolean not null default true,
+  created_at        timestamptz not null default now(),
+  check (kind <> 'percent' or value <= 100),
+  check (valid_until is null or valid_until >= valid_from)
+);
+alter table public.payments add column if not exists base_amount numeric(10,2);
+alter table public.payments add column if not exists discount_id bigint references public.discounts(id) on delete set null;
+alter table public.payments add column if not exists discount_amount numeric(10,2) not null default 0;
+alter table public.payments add column if not exists discount_label text;
+
 -- In-app notifications (the push function sends each new row to the phone)
 create table if not exists public.notifications (
   id          bigint generated always as identity primary key,
@@ -517,6 +539,27 @@ drop trigger if exists payments_notify on public.payments;
 create trigger payments_notify after insert or update on public.payments
   for each row execute function public.notify_payment();
 
+-- New discount → notify the landlord (or every landlord)
+create or replace function public.notify_discount()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if not new.is_active then return new; end if;
+  insert into public.notifications (user_id, title, body, url)
+  select l.owner_id, '🎁 Discount for you!',
+         case when new.kind = 'percent' then trim(to_char(new.value, 'FM990.##')) || '% off' else public.peso(new.value) || ' off' end
+         || case when new.once_per_landlord then ' your next subscription payment' else ' your subscription payments' end
+         || coalesce(' until ' || to_char(new.valid_until, 'FMMon DD, YYYY'), '')
+         || coalesce(E'\n' || nullif(trim(new.label), ''), ''),
+         './#plan'
+  from public.landlords l
+  where (new.landlord_id is null or l.id = new.landlord_id) and l.owner_id is not null and not l.is_disabled;
+  return new;
+end;
+$$;
+drop trigger if exists discounts_notify on public.discounts;
+create trigger discounts_notify after insert on public.discounts
+  for each row execute function public.notify_discount();
+
 -- =====================================================================
 -- 5) ACTIONS CALLED FROM THE WEBSITE (RPC)
 -- =====================================================================
@@ -551,22 +594,58 @@ begin
 end;
 $$;
 
--- Landlord sends a bank transfer for review. The amount always comes from the plans table.
+-- Price of a plan for a landlord, with the best discount that applies right now.
+-- (Used by the Plan page and by submit_payment, so the browser never decides the price.)
+drop function if exists public.quote_price(text, text, bigint);
+create or replace function public.quote_price(p_plan text, p_cycle text, p_lid bigint default null)
+returns table (base numeric, discount numeric, final numeric, discount_id bigint, discount_label text, discount_kind text,
+               discount_value numeric, discount_once boolean, discount_until date)
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_lid bigint := coalesce(p_lid, public.my_landlord());
+  v_price numeric;
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+begin
+  if v_lid is null or not (public.owns_landlord(v_lid) or public.is_super()) then raise exception 'Landlords only.'; end if;
+  if p_cycle not in ('monthly','yearly') then raise exception 'Choose monthly or yearly.'; end if;
+  select case when p_cycle = 'yearly' then price_yearly else price_monthly end into v_price
+  from public.plans where code = p_plan and price_monthly > 0;
+  if v_price is null then raise exception 'Choose a paid plan.'; end if;
+  return query
+  with c as (
+    select d.id, d.label, d.kind, d.value, d.once_per_landlord, d.valid_until,
+           least(v_price, round(case when d.kind = 'percent' then v_price * d.value / 100 else d.value end, 2)) as amt
+    from public.discounts d
+    where d.is_active
+      and (d.landlord_id = v_lid or d.landlord_id is null)
+      and v_today >= d.valid_from and (d.valid_until is null or v_today <= d.valid_until)
+      and (not d.once_per_landlord or not exists (
+            select 1 from public.payments p
+            where p.landlord_id = v_lid and p.discount_id = d.id and p.status in ('pending','approved')))
+    order by amt desc, d.id
+    limit 1)
+  select v_price, coalesce(c.amt, 0), v_price - coalesce(c.amt, 0), c.id, c.label, c.kind, c.value, c.once_per_landlord, c.valid_until
+  from (select 1) one left join c on true;
+end;
+$$;
+
+-- Landlord sends a bank transfer for review. The amount always comes from quote_price().
 create or replace function public.submit_payment(p_plan text, p_cycle text, p_ref text, p_sender text, p_number text)
 returns bigint language plpgsql security definer set search_path = public as $$
-declare v_lid bigint := public.my_landlord(); v_amount numeric; v_id bigint;
+declare v_lid bigint := public.my_landlord(); q record; v_id bigint; v_ref text;
 begin
   if v_lid is null or not public.owns_landlord(v_lid) then raise exception 'Only landlords can subscribe.'; end if;
-  if p_cycle not in ('monthly','yearly') then raise exception 'Choose monthly or yearly.'; end if;
-  select case when p_cycle = 'yearly' then price_yearly else price_monthly end into v_amount
-  from public.plans where code = p_plan and price_monthly > 0;
-  if v_amount is null then raise exception 'Choose a paid plan.'; end if;
-  if length(regexp_replace(coalesce(p_ref,''), '\s', '', 'g')) < 6 then raise exception 'Enter the transfer reference number.'; end if;
+  select * into q from public.quote_price(p_plan, p_cycle, v_lid);
+  v_ref := regexp_replace(coalesce(p_ref,''), '\s', '', 'g');
+  if q.final > 0 and length(v_ref) < 6 then raise exception 'Enter the transfer reference number.'; end if;
+  if q.final <= 0 then v_ref := 'FREE-' || v_lid || '-' || to_char(now(), 'YYYYMMDDHH24MISS'); end if;
   if exists (select 1 from public.payments where landlord_id = v_lid and status = 'pending') then
     raise exception 'You already have a payment waiting for approval.';
   end if;
-  insert into public.payments (landlord_id, plan, billing_cycle, amount, ref_no, sender_name, sender_number)
-  values (v_lid, p_plan, p_cycle, v_amount, regexp_replace(p_ref, '\s', '', 'g'), nullif(trim(p_sender),''), nullif(trim(p_number),''))
+  insert into public.payments (landlord_id, plan, billing_cycle, base_amount, discount_id, discount_amount, discount_label,
+                               amount, ref_no, sender_name, sender_number)
+  values (v_lid, p_plan, p_cycle, q.base, q.discount_id, q.discount, q.discount_label,
+          q.final, v_ref, nullif(trim(p_sender),''), nullif(trim(p_number),''))
   returning id into v_id;
   return v_id;
 exception when unique_violation then
@@ -719,6 +798,7 @@ alter table public.main_bills         enable row level security;
 alter table public.bills              enable row level security;
 alter table public.bill_payments      enable row level security;
 alter table public.payments           enable row level security;
+alter table public.discounts          enable row level security;
 alter table public.notifications      enable row level security;
 alter table public.push_subscriptions enable row level security;
 
@@ -811,6 +891,14 @@ create policy payments_read on public.payments for select to authenticated
   using (public.owns_landlord(landlord_id) or public.is_super());
 revoke insert, update, delete on public.payments from anon, authenticated;
 
+-- discounts: Super Admin manages; a landlord sees active ones meant for them
+drop policy if exists disc_read on public.discounts;
+drop policy if exists disc_super on public.discounts;
+create policy disc_read on public.discounts for select to authenticated
+  using (public.is_super() or (is_active and (landlord_id is null or public.owns_landlord(landlord_id))));
+create policy disc_super on public.discounts for all to authenticated
+  using (public.is_super()) with check (public.is_super());
+
 -- notifications: own only; can mark as read or delete
 drop policy if exists notif_read on public.notifications;
 drop policy if exists notif_update on public.notifications;
@@ -878,6 +966,7 @@ grant select, insert, update, delete on public.main_bills to authenticated;
 grant select, insert, update, delete on public.bills      to authenticated;
 grant select, insert, update, delete on public.bill_payments to authenticated;
 grant select on public.payments to authenticated;
+grant select, insert, update, delete on public.discounts to authenticated;
 grant select, delete on public.notifications to authenticated;
 grant update (is_read) on public.notifications to authenticated;
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
@@ -887,7 +976,7 @@ grant execute on function
   public.owns_landlord(bigint), public.landlord_active(bigint), public.can_edit(bigint),
   public.period_label(date), public.peso(numeric),
   public.link_tenant(uuid, bigint), public.remove_tenant(uuid),
-  public.submit_payment(text, text, text, text, text),
+  public.submit_payment(text, text, text, text, text), public.quote_price(text, text, bigint),
   public.approve_payment(bigint), public.reject_payment(bigint, text),
   public.admin_set_subscription(bigint, text, text, timestamptz, boolean),
   public.admin_overview(), public.admin_delete_landlord(bigint)

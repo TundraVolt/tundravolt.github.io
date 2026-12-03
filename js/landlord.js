@@ -21,6 +21,23 @@ async function loadLandlord(){
   const err=[u,b,bp,m,t,p].find(x=>x.error); if(err) toast('Load error: '+err.error.message,'bad');
   S.units=u.data||[]; S.bills=b.data||[]; S.billPays=bp.data||[]; S.mainBills=m.data||[]; S.tenants=t.data||[]; S.payments=p.data||[];
   S.units.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  await loadQuotes();
+}
+// subscription prices with any discount the Super Admin gave (computed by the server)
+async function loadQuotes(){
+  S.quotes={};
+  const combos=S.plans.filter(p=>Number(p.price_monthly)>0).flatMap(p=>['monthly','yearly'].map(c=>[p.code,c]));
+  const res=await Promise.all(combos.map(([plan,cycle])=>sb.rpc('quote_price',{ p_plan:plan, p_cycle:cycle })));
+  res.forEach((r,i)=>{ if(!r.error && r.data) S.quotes[combos[i].join(':')] = Array.isArray(r.data)?r.data[0]:r.data; });
+}
+const quoteOf=(plan,cycle)=>S.quotes?.[plan+':'+cycle];
+const discText=q=>q.discount_kind==='percent' ? `${Number(q.discount_value)}% off` : `${peso(q.discount_value)} off`;
+function discountBanner(){
+  const qs=Object.values(S.quotes||{}).filter(q=>q && Number(q.discount)>0);
+  if(!qs.length) return '';
+  const q=qs.sort((a,b)=>b.discount-a.discount)[0];
+  return `<div class="banner info"><div><b>🎁 ${discText(q)} your ${q.discount_once===false?'subscription payments':'next subscription payment'}</b><br><small>${[q.discount_label?esc(q.discount_label):'', q.discount_until?'Until '+dateLabel(q.discount_until):''].filter(Boolean).join(' · ')}</small></div>
+    ${tab!=='plan'?'<button class="btn sm" onclick="setTab(\'plan\')">See plans</button>':''}</div>`;
 }
 
 /* ---------- subscription state ---------- */
@@ -60,7 +77,7 @@ function renderLandlord(){
   }
   const views = { home:viewLHome, add:viewAdd, bills:viewBills, units:viewUnits, plan:viewPlan, settings:viewLSettings };
   const nav = [['home','🏠','Home'],['add','📟','Reading','startAdd(null)'],['bills','📜','Bills'],['units','🚪','Units'],['plan','💳','Plan'],['settings','⚙️','Settings']];
-  app.innerHTML = shell(subBanner() + (views[tab]||viewLHome)(), S.landlord.business_name, nav);
+  app.innerHTML = shell(subBanner() + ((tab==='home'||tab==='plan')?discountBanner():'') + (views[tab]||viewLHome)(), S.landlord.business_name, nav);
   if(tab==='add') bindAdd();
   if(tab==='settings') bindLSettings();
 }
@@ -542,19 +559,31 @@ function viewPlan(){
     <div class="plans">${S.plans.map(p=>{
       const isCur=p.code===L.plan, paid=Number(p.price_monthly)>0, tooSmall=S.units.length>p.unit_limit;
       return `<div class="plan ${isCur?'current':''} ${p.code==='basic'?'pop':''}"><div class="row between"><h3>${esc(p.name)}</h3>${isCur?'<span class="badge volt">CURRENT</span>':''}</div>
-        ${priceBlock(p,planCycle)}${planFeatures(p)}
+        ${priceBlockQ(p,planCycle)}${planFeatures(p)}
         ${paid ? `<button class="btn ${isCur?'':'ghost'}" ${pend||tooSmall?'disabled':''} onclick="payForm('${p.code}','${planCycle}')">${
             pend?'Payment pending' : tooSmall?`Too many units (${S.units.length})` : isCur?'Renew':(planOf(L.plan).unit_limit<p.unit_limit?'Upgrade':'Switch')}</button>` : ''}
       </div>`;}).join('')}</div>
     <p class="muted" style="text-align:center"><small>Renewing early adds the time to your current expiry date. When a plan expires, your data stays safe but editing is locked until you renew.</small></p>
     <div class="card"><h3>🧾 Payment history</h3>
-      ${S.payments.map(p=>`<div class="list-item"><div><b>${esc(planOf(p.plan).name)} · ${p.billing_cycle}</b> · ${peso(p.amount)}<br>
+      ${S.payments.map(p=>`<div class="list-item"><div><b>${esc(planOf(p.plan).name)} · ${p.billing_cycle}</b> · ${peso(p.amount)}${Number(p.discount_amount)>0?` <small class="ok">(🎁 −${peso(p.discount_amount)})</small>`:''}<br>
         <small class="muted">Ref ${esc(p.ref_no)} · ${dateLabel(p.created_at)}${p.admin_note?' · '+esc(p.admin_note):''}</small></div>
         <span class="badge ${p.status==='approved'?'ok':p.status==='rejected'?'bad':'volt'}">${p.status.toUpperCase()}</span></div>`).join('') || '<p class="muted">No payments yet.</p>'}</div>`;
 }
+function priceBlockQ(p, cycle){
+  const q=quoteOf(p.code,cycle);
+  if(!q || !(Number(q.discount)>0)) return priceBlock(p,cycle);
+  return `<div><s class="muted">${peso(q.base)}</s> <span class="badge ok">🎁 ${discText(q)}</span></div>
+    <div class="price">${peso(q.final)}<span> ${cycle==='yearly'?'/year':'/month'}</span></div><small class="ok">${q.discount_once===false?'While the promo lasts':'Your next payment only'}${q.discount_label?' · '+esc(q.discount_label):''}</small>`;
+}
 function payForm(code, cycle){
-  const p=planOf(code), amount = cycle==='yearly' ? p.price_yearly : p.price_monthly;
-  openModal(`<h3>💳 ${esc(p.name)} · ${cycle==='yearly'?'1 year':'1 month'}</h3>
+  const p=planOf(code), q=quoteOf(code,cycle) || { base:(cycle==='yearly'?p.price_yearly:p.price_monthly), discount:0, final:(cycle==='yearly'?p.price_yearly:p.price_monthly) };
+  const amount=Number(q.final), disc=Number(q.discount)>0, free=amount<=0;
+  const breakdown = disc ? `<div class="card" style="margin:10px 0;padding:12px">
+      <div class="list-item"><span class="muted">${esc(p.name)} ${cycle==='yearly'?'1 year':'1 month'}</span><span>${peso(q.base)}</span></div>
+      <div class="list-item"><span class="ok">🎁 ${discText(q)}${q.discount_label?' · '+esc(q.discount_label):''}</span><span class="ok">− ${peso(q.discount)}</span></div>
+      <div class="list-item"><b>To pay</b><b class="volt">${peso(amount)}</b></div></div>` : '';
+  openModal(`<h3>💳 ${esc(p.name)} · ${cycle==='yearly'?'1 year':'1 month'}</h3>${breakdown}
+    ${free ? `<p class="ok"><b>Nothing to pay. Your discount covers the whole amount.</b></p><p class="muted"><small>Submit to request activation. It will be approved by TundraHome.</small></p>` : `
     <ol class="muted" style="padding-left:18px;line-height:1.6"><li><b>Transfer exactly ${peso(amount)}</b> to this bank account:</li></ol>
     <div class="bankbox"><small>${esc(S.settings.bank_name||'Bank')}</small><br>
       <b>${esc(S.settings.bank_account_number||'—')}</b>
@@ -562,19 +591,19 @@ function payForm(code, cycle){
       ${esc(S.settings.bank_account_name||'')}<br>
       <span style="font-size:1.3rem;font-weight:800">${peso(amount)}</span></div>
     <small class="muted">You can send from any bank app, GCash or Maya using InstaPay or PESONet.${S.settings.payment_note?'<br>'+esc(S.settings.payment_note):''}</small>
-    <ol class="muted" start="2" style="padding-left:18px;line-height:1.6"><li>Copy the <b>Reference No.</b> from your transfer receipt.</li><li>Fill in below and submit. Your plan is activated after the payment is checked.</li></ol>
+    <ol class="muted" start="2" style="padding-left:18px;line-height:1.6"><li>Copy the <b>Reference No.</b> from your transfer receipt.</li><li>Fill in below and submit. Your plan is activated after the payment is checked.</li></ol>`}
     <form id="payF" class="form">
-      <label>Transfer reference no.<input name="ref" required autocapitalize="characters" placeholder="from your receipt"></label>
+      ${free?'':`<label>Transfer reference no.<input name="ref" required autocapitalize="characters" placeholder="from your receipt"></label>`}
       <div class="two"><label>Sender name<input name="sender" value="${esc(me.full_name||'')}"></label>
-        <label>Sent from (bank / e-wallet)<input name="num" placeholder="e.g. BDO, GCash, Maya"></label></div>
-      <button class="btn" id="payBtn">Submit payment</button>
+        <label>${free?'Note (optional)':'Sent from (bank / e-wallet)'}<input name="num" placeholder="${free?'':'e.g. BDO, GCash, Maya'}"></label></div>
+      <button class="btn" id="payBtn">${free?'Request activation':'Submit payment'}</button>
     </form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
   document.getElementById('payF').onsubmit = async e=>{
     e.preventDefault();
     const f=e.target, btn=document.getElementById('payBtn'); busy(btn,true,'Sending…');
-    const { error } = await sb.rpc('submit_payment',{ p_plan:code, p_cycle:cycle, p_ref:f.ref.value, p_sender:f.sender.value, p_number:f.num.value });
-    if(error){ busy(btn,false,'Submit payment'); return toast(error.message,'bad'); }
-    closeModal(); toast('Payment sent ✓ You will be notified once it is approved.'); await loadLandlord(); render();
+    const { error } = await sb.rpc('submit_payment',{ p_plan:code, p_cycle:cycle, p_ref:f.ref?f.ref.value:'', p_sender:f.sender.value, p_number:f.num.value });
+    if(error){ busy(btn,false,'Submit'); return toast(error.message,'bad'); }
+    closeModal(); toast(free?'Sent ✓ Your plan will be activated soon.':'Payment sent ✓ You will be notified once it is approved.'); await loadLandlord(); render();
   };
 }
 

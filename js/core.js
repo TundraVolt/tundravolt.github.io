@@ -205,7 +205,7 @@ async function boot(){
   }
   me = prof;
   const h = location.hash.replace('#','');
-  tab = me.role==='super_admin' ? (['home','payments','landlords','settings'].includes(h)?h:'home')
+  tab = me.role==='super_admin' ? (['home','payments','landlords','promos','settings'].includes(h)?h:'home')
       : me.role==='landlord'    ? (['home','add','bills','units','plan','settings'].includes(h)?h:'home') : 'home';
   await loadAll();
   render();

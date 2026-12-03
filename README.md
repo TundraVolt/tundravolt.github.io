@@ -8,7 +8,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 
 | Who | What they can do |
 |---|---|
-| **Super Admin** (you) | Sees all landlords, approves bank transfer payments, sets plans and expiry dates, suspends or deletes accounts, edits the bank account and announcement |
+| **Super Admin** (you) | Sees all landlords, approves bank transfer payments, gives subscription discounts, sets plans and expiry dates, suspends or deletes accounts, edits the bank account and announcement |
 | **Landlord** | Sees only their own units, tenants and bills. Turns electricity / water / rent on or off, enters readings and main bills, creates monthly rent and fixed-water bills, records full or partial payments, prints slips and statements, creates tenant logins, pays for a plan |
 | **Tenant** | View only: their unit's bills (only the types the landlord turned on), total balance, due dates, payments, usage charts, slips and statement of account |
 
@@ -21,6 +21,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 
 - **Every feature is on every plan,** Free included. Plans differ only in the number of units, and the database enforces the limit.
 - When a paid plan **expires**, the landlord can still view everything, but **editing is locked** until they renew. Free never expires.
+- **Discounts (Super Admin → 🎁 Discounts):** a percent (e.g. 2%) or fixed peso amount, for **one landlord** or **all landlords**, for the **next payment only** or **every payment while active**, with optional start/end dates and a reason. Landlords are notified and see the lower price on their Plan page. If several apply, the biggest one is used. A rejected payment frees the discount again. A 100% discount needs no transfer, just approval.
 - Payments are **manual bank transfer**: the landlord sends money (InstaPay / PESONet from any bank, GCash or Maya), types the reference number, and the Super Admin approves it. Approving adds 1 month or 1 year to the current expiry date. Prices always come from the `plans` table, never from the browser.
 
 ### Bill types
