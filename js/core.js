@@ -241,7 +241,19 @@ async function refreshAll(){ closeModal(); await loadAll(); render(); toast('Upd
 /* =====================================================================
    PUBLIC LANDING PAGE + LOGIN + SIGN-UP
    ===================================================================== */
-let landingCycle = 'monthly';
+let landingCycle = 'monthly', welcome = null, welcomeLoaded = false;
+async function loadWelcome(){
+  if(welcomeLoaded) return; welcomeLoaded=true;
+  const { data } = await sb.rpc('welcome_offer');
+  welcome = Array.isArray(data) ? data[0] : data;
+  const box=document.getElementById('welcomeBox'); if(box) box.innerHTML=welcomeHTML();
+}
+function welcomeHTML(){
+  if(!welcome) return '';
+  const off = welcome.kind==='percent' ? `${Number(welcome.value)}% off` : `${peso(welcome.value)} off`;
+  return `<div class="banner info" style="justify-content:center;text-align:center"><div><b>🎁 New landlords: ${off} your first subscription payment!</b>
+    ${welcome.label||welcome.new_user_days||welcome.valid_until?`<br><small>${[welcome.label?esc(welcome.label):'', welcome.new_user_days?`Pay within ${welcome.new_user_days} days of signing up`:'', welcome.valid_until?'Offer ends '+dateLabel(welcome.valid_until):''].filter(Boolean).join(' · ')}</small>`:''}</div></div>`;
+}
 function priceBlock(p, cycle){
   if(!Number(p.price_monthly)) return `<div class="price">₱0<span> forever</span></div>`;
   return cycle==='yearly'
@@ -261,6 +273,7 @@ function renderLanding(){
         <button class="btn big" style="flex:0 1 220px" onclick="renderAuth('signup')">Start free</button>
         <button class="btn big ghost" style="flex:0 1 220px" onclick="renderAuth('login')">Log in</button></div>
     </div>
+    <div id="welcomeBox">${welcomeHTML()}</div>
     <div class="features">
       <div class="card"><div class="ic">🏠⚡💧</div><h3>All bills in one place</h3><p class="muted">Rent, electricity and water. Turn on only what you use.</p></div>
       <div class="card"><div class="ic">📅</div><h3>Due dates &amp; partial payments</h3><p class="muted">Each bill has its own due date. Record full or partial payments, and balances stay visible until paid.</p></div>
@@ -275,6 +288,7 @@ function renderLanding(){
       <button class="btn ${p.code==='basic'?'':'ghost'}" onclick="renderAuth('signup')">${p.code==='free'?'Start free':'Start free, upgrade anytime'}</button></div>`).join('')}</div>
     <p class="muted" style="text-align:center;margin-top:14px"><small>Every feature is on every plan. Plans differ only in the number of units.</small></p>
     <p class="credit">${APP_NAME} · ${CREDIT}</p></main>`;
+  loadWelcome();
 }
 
 function renderAuth(mode='login'){
@@ -305,6 +319,7 @@ function renderAuth(mode='login'){
         <label class="toggle"><span>🏠 Rent</span><input type="checkbox" name="en_r"></label>
         <small class="muted">You can change this anytime in Settings.</small>
       </fieldset>
+      <div id="welcomeBox">${welcomeHTML()}</div>
       <div class="err" id="authErr"></div>
       <button class="btn big" id="authBtn">Create my free account</button>
       <small class="muted" style="text-align:center">Starts on the Free plan (2 units, all features). Upgrade anytime.</small>

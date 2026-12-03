@@ -36,7 +36,7 @@ function discountBanner(){
   const qs=Object.values(S.quotes||{}).filter(q=>q && Number(q.discount)>0);
   if(!qs.length) return '';
   const q=qs.sort((a,b)=>b.discount-a.discount)[0];
-  return `<div class="banner info"><div><b>🎁 ${discText(q)} your ${q.discount_once===false?'subscription payments':'next subscription payment'}</b><br><small>${[q.discount_label?esc(q.discount_label):'', q.discount_until?'Until '+dateLabel(q.discount_until):''].filter(Boolean).join(' · ')}</small></div>
+  return `<div class="banner info"><div><b>🎁 ${discText(q)} your ${q.discount_once===false?'subscription payments':!S.payments.some(p=>p.status==='approved')?'first subscription payment':'next subscription payment'}</b><br><small>${[q.discount_label?esc(q.discount_label):'', q.discount_until?'Until '+dateLabel(q.discount_until):''].filter(Boolean).join(' · ')}</small></div>
     ${tab!=='plan'?'<button class="btn sm" onclick="setTab(\'plan\')">See plans</button>':''}</div>`;
 }
 

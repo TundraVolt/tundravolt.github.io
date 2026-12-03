@@ -229,6 +229,10 @@ create table if not exists public.discounts (
   check (kind <> 'percent' or value <= 100),
   check (valid_until is null or valid_until >= valid_from)
 );
+-- welcome discount: only a landlord's FIRST subscription payment (no approved payment yet),
+-- optionally only within N days after sign-up
+alter table public.discounts add column if not exists new_users_only boolean not null default false;
+alter table public.discounts add column if not exists new_user_days int check (new_user_days is null or new_user_days > 0);
 alter table public.payments add column if not exists base_amount numeric(10,2);
 alter table public.payments add column if not exists discount_id bigint references public.discounts(id) on delete set null;
 alter table public.payments add column if not exists discount_amount numeric(10,2) not null default 0;
@@ -322,6 +326,19 @@ returns boolean language sql stable security definer set search_path = public as
 $$;
 grant execute on function public.username_available(text) to anon, authenticated;
 
+-- The best welcome discount for new landlords that is active today (shown on the public landing page)
+create or replace function public.welcome_offer()
+returns table (kind text, value numeric, label text, new_user_days int, valid_until date)
+language sql stable security definer set search_path = public as $$
+  select d.kind, d.value, d.label, d.new_user_days, d.valid_until
+  from public.discounts d
+  where d.is_active and d.new_users_only and d.landlord_id is null
+    and (now() at time zone 'Asia/Manila')::date >= d.valid_from
+    and (d.valid_until is null or (now() at time zone 'Asia/Manila')::date <= d.valid_until)
+  order by case when d.kind = 'percent' then d.value * 1.49 else d.value end desc, d.id
+  limit 1;
+$$;
+
 -- =====================================================================
 -- 3) NEW LOGIN → PROFILE (+ landlord account when signing up as landlord)
 --    Nobody can make themselves Super Admin from the website.
@@ -343,6 +360,15 @@ begin
             coalesce((meta->>'enable_rent')::boolean, false))
     returning id into v_lid;
     update public.profiles set landlord_id = v_lid where id = new.id;
+    -- welcome discount waiting for them
+    insert into public.notifications (user_id, title, body, url)
+    select new.id, '🎁 Welcome discount!',
+           case when w.kind = 'percent' then trim(to_char(w.value, 'FM990.##')) || '% off' else public.peso(w.value) || ' off' end
+           || ' your first subscription payment'
+           || case when w.new_user_days is not null then ' (within ' || w.new_user_days || ' days)' else '' end
+           || coalesce(E'\n' || nullif(trim(w.label), ''), ''),
+           './#plan'
+    from public.welcome_offer() w;
     -- tell the Super Admin
     insert into public.notifications (user_id, title, body, url)
     select p.id, '🆕 New landlord sign-up',
@@ -545,14 +571,18 @@ returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if not new.is_active then return new; end if;
   insert into public.notifications (user_id, title, body, url)
-  select l.owner_id, '🎁 Discount for you!',
+  select l.owner_id, case when new.new_users_only then '🎁 Welcome discount!' else '🎁 Discount for you!' end,
          case when new.kind = 'percent' then trim(to_char(new.value, 'FM990.##')) || '% off' else public.peso(new.value) || ' off' end
-         || case when new.once_per_landlord then ' your next subscription payment' else ' your subscription payments' end
+         || case when new.new_users_only then ' your first subscription payment'
+                 when new.once_per_landlord then ' your next subscription payment' else ' your subscription payments' end
          || coalesce(' until ' || to_char(new.valid_until, 'FMMon DD, YYYY'), '')
          || coalesce(E'\n' || nullif(trim(new.label), ''), ''),
          './#plan'
   from public.landlords l
-  where (new.landlord_id is null or l.id = new.landlord_id) and l.owner_id is not null and not l.is_disabled;
+  where (new.landlord_id is null or l.id = new.landlord_id) and l.owner_id is not null and not l.is_disabled
+    and (not new.new_users_only or (
+         not exists (select 1 from public.payments p where p.landlord_id = l.id and p.status = 'approved')
+         and (new.new_user_days is null or l.created_at >= now() - make_interval(days => new.new_user_days))));
   return new;
 end;
 $$;
@@ -622,6 +652,10 @@ begin
       and (not d.once_per_landlord or not exists (
             select 1 from public.payments p
             where p.landlord_id = v_lid and p.discount_id = d.id and p.status in ('pending','approved')))
+      and (not d.new_users_only or (
+            not exists (select 1 from public.payments p where p.landlord_id = v_lid and p.status = 'approved')
+            and (d.new_user_days is null or exists (
+                 select 1 from public.landlords l where l.id = v_lid and l.created_at >= now() - make_interval(days => d.new_user_days)))))
     order by amt desc, d.id
     limit 1)
   select v_price, coalesce(c.amt, 0), v_price - coalesce(c.amt, 0), c.id, c.label, c.kind, c.value, c.once_per_landlord, c.valid_until
@@ -982,6 +1016,7 @@ grant execute on function
   public.admin_overview(), public.admin_delete_landlord(bigint)
 to authenticated;
 grant execute on function public.username_available(text) to anon, authenticated;
+grant execute on function public.welcome_offer() to anon, authenticated;
 revoke execute on function public.notify_expiring() from public, anon, authenticated;
 grant execute on function public.notify_expiring() to service_role;
 revoke execute on function public.notify_due_bills() from public, anon, authenticated;

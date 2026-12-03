@@ -183,8 +183,8 @@ function viewAPromos(){
       <button class="btn sm" onclick="discountForm()">➕ New discount</button></div></div>
     ${A.discounts.map(d=>{ const [st,cls]=dStatus(d), u=uses(d.id);
       return `<div class="card"><div class="row between gap"><div class="grow">
-          <h3>${dText(d)} <small class="muted">· ${d.landlord_id?esc(lName(d.landlord_id)):'ALL landlords'}</small></h3>
-          <small class="muted">${d.once_per_landlord?'Next payment only':'Every payment while active'} · from ${dateLabel(d.valid_from)}${d.valid_until?' to '+dateLabel(d.valid_until):''}${d.label?' · '+esc(d.label):''}</small></div>
+          <h3>${dText(d)} <small class="muted">· ${d.new_users_only?'🆕 New landlords':d.landlord_id?esc(lName(d.landlord_id)):'ALL landlords'}</small></h3>
+          <small class="muted">${d.new_users_only?'First payment only'+(d.new_user_days?` · signed up within ${d.new_user_days} days`:''):d.once_per_landlord?'Next payment only':'Every payment while active'} · from ${dateLabel(d.valid_from)}${d.valid_until?' to '+dateLabel(d.valid_until):''}${d.label?' · '+esc(d.label):''}</small></div>
           <span class="badge ${cls}">${st}</span></div>
         <div class="list-item"><span class="muted">Used</span><b>${u.length}× · ${peso(sum(u,'discount_amount'))} given</b></div>
         <div class="row gap wrapf" style="margin-top:8px">
@@ -195,14 +195,15 @@ function viewAPromos(){
 function discountForm(lid){
   openModal(`<h3>🎁 New discount</h3>
     <form id="dF" class="form">
-      <label>For<select name="who"><option value="">ALL landlords</option>
+      <label>For<select name="who"><option value="new">🆕 New landlords (first payment)</option><option value="" ${lid?'':'selected'}>ALL landlords</option>
         ${A.landlords.map(l=>`<option value="${l.landlord_id}" ${l.landlord_id===lid?'selected':''}>${esc(l.business_name)} (@${esc(l.owner_username||'')})</option>`).join('')}</select></label>
       <div class="two"><label>Type<select name="kind"><option value="percent">Percent (%)</option><option value="amount">Fixed amount (₱)</option></select></label>
         <label>Value<input type="number" name="value" step="0.01" min="0.01" inputmode="decimal" required placeholder="e.g. 2"></label></div>
       <label>Reason (landlord sees this)<input name="label" placeholder="e.g. Thank you for referring a friend"></label>
       <div class="two"><label>Starts<input type="date" name="from" required value="${today()}"></label>
         <label>Ends (optional)<input type="date" name="until"></label></div>
-      <div class="choice">
+      <label id="newDays">Only if they signed up within (days, optional)<input type="number" name="days" min="1" inputmode="numeric" placeholder="e.g. 30 · blank = any new landlord who hasn't paid yet"></label>
+      <div class="choice" id="onceBox">
         <label><input type="radio" name="once" value="1" checked><div><b>Next payment only</b><br><small class="muted">Used once by each landlord.</small></div></label>
         <label><input type="radio" name="once" value="0"><div><b>Every payment while active</b><br><small class="muted">Until the end date or until you turn it off.</small></div></label>
       </div>
@@ -210,13 +211,17 @@ function discountForm(lid){
       <button class="btn">Create discount</button>
     </form><button class="btn ghost" onclick="closeModal()">Cancel</button>`);
   const f=document.getElementById('dF');
+  const sync=()=>{ const n=f.who.value==='new'; document.getElementById('newDays').classList.toggle('hidden',!n); document.getElementById('onceBox').classList.toggle('hidden',n); };
+  f.who.onchange=sync; if(lid) f.who.value=String(lid); sync();
   f.onsubmit = async e=>{
     e.preventDefault();
     const v=+f.value.value;
     if(f.kind.value==='percent' && v>100) return toast('Percent must be 100 or less.','bad');
     if(f.until.value && f.until.value < f.from.value) return toast('End date is before the start date.','bad');
-    const { error } = await sb.from('discounts').insert({ landlord_id:f.who.value?+f.who.value:null, kind:f.kind.value, value:v,
-      label:f.label.value.trim()||null, valid_from:f.from.value, valid_until:f.until.value||null, once_per_landlord:f.once.value==='1', is_active:true });
+    const isNew=f.who.value==='new';
+    const { error } = await sb.from('discounts').insert({ landlord_id:(isNew||!f.who.value)?null:+f.who.value, kind:f.kind.value, value:v,
+      label:f.label.value.trim()||null, valid_from:f.from.value, valid_until:f.until.value||null,
+      once_per_landlord:isNew?true:f.once.value==='1', new_users_only:isNew, new_user_days:isNew&&f.days.value?+f.days.value:null, is_active:true });
     if(error) return toast(error.message,'bad');
     closeModal(); toast('Discount created ✓ Landlord(s) notified.'); await loadAdmin(); setTab('promos');
   };
