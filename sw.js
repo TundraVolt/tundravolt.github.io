@@ -1,8 +1,8 @@
 /* TundraHome service worker: app shell cache + push notifications + icon badge.
    It never stores bills or logins; those always come live from Supabase. */
-const CACHE = 'tundrahome-v7';
-const SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=7',
-  './js/config.js?v=7', './js/core.js?v=7', './js/landlord.js?v=7', './js/tenant.js?v=7', './js/admin.js?v=7',
+const CACHE = 'tundrahome-v8';
+const SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=8',
+  './js/config.js?v=8', './js/core.js?v=8', './js/landlord.js?v=8', './js/tenant.js?v=8', './js/admin.js?v=8',
   './icons/icon-192.png', './icons/icon-512.png', './icons/badge-96.png'];
 
 self.addEventListener('install', e => {

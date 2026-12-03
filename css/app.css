@@ -212,3 +212,6 @@ table.tbl th{color:var(--muted);font-weight:600}
   .modal{position:static;background:none;padding:0}
   .modal-box{max-height:none;overflow:visible;border:0;background:none;padding:0}
 }
+
+.plan .was{font-size:1.35rem;font-weight:600;color:var(--muted);text-decoration:line-through;text-decoration-color:var(--bad);text-decoration-thickness:2px;margin-top:2px}
+.disc-tag{align-self:flex-start;background:#0f3b23;color:var(--ok);font-size:.75rem;font-weight:800;padding:5px 10px;border-radius:999px;letter-spacing:.03em}

@@ -32,13 +32,6 @@ async function loadQuotes(){
 }
 const quoteOf=(plan,cycle)=>S.quotes?.[plan+':'+cycle];
 const discText=q=>q.discount_kind==='percent' ? `${Number(q.discount_value)}% off` : `${peso(q.discount_value)} off`;
-function discountBanner(){
-  const qs=Object.values(S.quotes||{}).filter(q=>q && Number(q.discount)>0);
-  if(!qs.length) return '';
-  const q=qs.sort((a,b)=>b.discount-a.discount)[0];
-  return `<div class="banner info"><div><b>🎁 ${discText(q)} your ${q.discount_once===false?'subscription payments':!S.payments.some(p=>p.status==='approved')?'first subscription payment':'next subscription payment'}</b><br><small>${[q.discount_label?esc(q.discount_label):'', q.discount_until?'Until '+dateLabel(q.discount_until):''].filter(Boolean).join(' · ')}</small></div>
-    ${tab!=='plan'?'<button class="btn sm" onclick="setTab(\'plan\')">See plans</button>':''}</div>`;
-}
 
 /* ---------- subscription state ---------- */
 function landlordActive(){
@@ -77,7 +70,7 @@ function renderLandlord(){
   }
   const views = { home:viewLHome, add:viewAdd, bills:viewBills, units:viewUnits, plan:viewPlan, settings:viewLSettings };
   const nav = [['home','🏠','Home'],['add','📟','Reading','startAdd(null)'],['bills','📜','Bills'],['units','🚪','Units'],['plan','💳','Plan'],['settings','⚙️','Settings']];
-  app.innerHTML = shell(subBanner() + ((tab==='home'||tab==='plan')?discountBanner():'') + (views[tab]||viewLHome)(), S.landlord.business_name, nav);
+  app.innerHTML = shell(subBanner() + (views[tab]||viewLHome)(), S.landlord.business_name, nav);
   if(tab==='add') bindAdd();
   if(tab==='settings') bindLSettings();
 }
@@ -572,8 +565,8 @@ function viewPlan(){
 function priceBlockQ(p, cycle){
   const q=quoteOf(p.code,cycle);
   if(!q || !(Number(q.discount)>0)) return priceBlock(p,cycle);
-  return `<div><s class="muted">${peso(q.base)}</s> <span class="badge ok">🎁 ${discText(q)}</span></div>
-    <div class="price">${peso(q.final)}<span> ${cycle==='yearly'?'/year':'/month'}</span></div><small class="ok">${q.discount_once===false?'While the promo lasts':'Your next payment only'}${q.discount_label?' · '+esc(q.discount_label):''}</small>`;
+  return discPrice(q.base, q.final, cycle, discText(q).toUpperCase(),
+    (q.discount_once===false?'While the promo lasts':!S.payments.some(p=>p.status==='approved')?'Your first payment':'Your next payment') + (q.discount_label?' · '+esc(q.discount_label):''));
 }
 function payForm(code, cycle){
   const p=planOf(code), q=quoteOf(code,cycle) || { base:(cycle==='yearly'?p.price_yearly:p.price_monthly), discount:0, final:(cycle==='yearly'?p.price_yearly:p.price_monthly) };
