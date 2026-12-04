@@ -238,6 +238,22 @@ alter table public.payments add column if not exists discount_id bigint referenc
 alter table public.payments add column if not exists discount_amount numeric(10,2) not null default 0;
 alter table public.payments add column if not exists discount_label text;
 
+-- Google sign-up: new landlords finish a short setup in the app first
+alter table public.landlords add column if not exists setup_done boolean not null default true;
+alter table public.profiles add column if not exists email text;   -- real email (Google accounts)
+
+-- Devices each landlord used (for the Super Admin's duplicate-account warnings)
+create table if not exists public.landlord_devices (
+  id           bigint generated always as identity primary key,
+  landlord_id  bigint not null references public.landlords(id) on delete cascade,
+  device_id    text not null,
+  user_agent   text,
+  first_seen   timestamptz not null default now(),
+  last_seen    timestamptz not null default now(),
+  unique (landlord_id, device_id)
+);
+create index if not exists landlord_devices_dev_idx on public.landlord_devices(device_id);
+
 -- In-app notifications (the push function sends each new row to the phone)
 create table if not exists public.notifications (
   id          bigint generated always as identity primary key,
@@ -347,17 +363,23 @@ create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   meta     jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_prov   text  := coalesce(new.raw_app_meta_data->>'provider', 'email');
   v_user   text  := lower(coalesce(nullif(meta->>'username',''), split_part(new.email, '@', 1)));
+  v_base   text;
   v_lid    bigint;
 begin
-  if meta->>'signup_type' = 'landlord' then
-    insert into public.profiles (id, username, full_name, phone, role)
-    values (new.id, v_user, meta->>'full_name', meta->>'phone', 'landlord');
-    insert into public.landlords (owner_id, business_name, contact_phone, enable_electric, enable_water, enable_rent)
-    values (new.id, coalesce(nullif(trim(meta->>'business_name'),''), 'My Rentals'), meta->>'phone',
-            coalesce((meta->>'enable_electric')::boolean, true),
-            coalesce((meta->>'enable_water')::boolean, false),
-            coalesce((meta->>'enable_rent')::boolean, false))
+  if v_prov <> 'email' then
+    -- Google sign-up = a new landlord. One Google account = one landlord account.
+    -- They finish setup (business name, mobile, bill types) in the app.
+    v_base := left(lower(regexp_replace(split_part(coalesce(new.email,''), '@', 1), '[^a-zA-Z0-9._-]', '', 'g')), 16);
+    if length(v_base) < 3 then v_base := 'landlord'; end if;
+    v_user := v_base;
+    while exists (select 1 from public.profiles where username = v_user) loop
+      v_user := v_base || (1000 + floor(random() * 9000))::int;
+    end loop;
+    insert into public.profiles (id, username, full_name, role, email)
+    values (new.id, v_user, coalesce(nullif(meta->>'full_name',''), meta->>'name'), 'landlord', new.email);
+    insert into public.landlords (owner_id, business_name, setup_done) values (new.id, 'My Rentals', false)
     returning id into v_lid;
     update public.profiles set landlord_id = v_lid where id = new.id;
     -- welcome discount waiting for them
@@ -369,16 +391,16 @@ begin
            || coalesce(E'\n' || nullif(trim(w.label), ''), ''),
            './#plan'
     from public.welcome_offer() w;
-    -- tell the Super Admin
-    insert into public.notifications (user_id, title, body, url)
-    select p.id, '🆕 New landlord sign-up',
-           coalesce(nullif(trim(meta->>'business_name'),''), 'My Rentals') || ' · @' || v_user, './#admin'
-    from public.profiles p where p.role = 'super_admin';
-  else
-    insert into public.profiles (id, username, full_name, phone, role)
-    values (new.id, v_user, meta->>'full_name', meta->>'phone', 'tenant')
-    on conflict (id) do nothing;
+    return new;
   end if;
+
+  -- username + password logins: tenants created by landlords (and the first Super Admin account)
+  if meta->>'signup_type' = 'landlord' then
+    raise exception 'Landlord sign-up uses Google. Tap "Continue with Google".';
+  end if;
+  insert into public.profiles (id, username, full_name, phone, role)
+  values (new.id, v_user, meta->>'full_name', meta->>'phone', 'tenant')
+  on conflict (id) do nothing;
   return new;
 end;
 $$;
@@ -747,12 +769,83 @@ begin
 end;
 $$;
 
+-- The app remembers a random device ID on each phone/computer. Landlords' devices are saved here
+-- so the Super Admin can see when two landlord accounts were used on the same device.
+create or replace function public.record_device(p_device text, p_agent text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_lid bigint := public.my_landlord();
+begin
+  if public.my_role() <> 'landlord' or v_lid is null or not public.owns_landlord(v_lid) then return; end if;
+  if p_device is null or length(p_device) not between 10 and 100 then return; end if;
+  insert into public.landlord_devices (landlord_id, device_id, user_agent)
+  values (v_lid, p_device, left(p_agent, 200))
+  on conflict (landlord_id, device_id) do update set last_seen = now(), user_agent = excluded.user_agent;
+end;
+$$;
+
+-- New Google landlord finishes setup
+create or replace function public.finish_landlord_setup(p_business text, p_full_name text, p_phone text,
+  p_electric boolean, p_water boolean, p_rent boolean, p_device text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_lid bigint := public.my_landlord(); v_email text;
+begin
+  if v_lid is null or not public.owns_landlord(v_lid) then raise exception 'Landlords only.'; end if;
+  if coalesce(trim(p_business),'') = '' then raise exception 'Enter your business / property name.'; end if;
+  if length(regexp_replace(coalesce(p_phone,''), '\D', '', 'g')) < 10 then raise exception 'Enter a valid mobile number.'; end if;
+  if not (coalesce(p_electric,false) or coalesce(p_water,false) or coalesce(p_rent,false)) then
+    raise exception 'Choose at least one: electricity, water or rent.';
+  end if;
+  update public.landlords set business_name = trim(p_business), contact_phone = trim(p_phone),
+    enable_electric = coalesce(p_electric,false), enable_water = coalesce(p_water,false), enable_rent = coalesce(p_rent,false),
+    setup_done = true
+  where id = v_lid;
+  update public.profiles set full_name = coalesce(nullif(trim(p_full_name),''), full_name), phone = trim(p_phone)
+  where id = auth.uid() returning email into v_email;
+  perform public.record_device(p_device, null);
+  insert into public.notifications (user_id, title, body, url)
+  select p.id, '🆕 New landlord sign-up', trim(p_business) || coalesce(' · ' || v_email, ''), './#landlords'
+  from public.profiles p where p.role = 'super_admin';
+end;
+$$;
+
+-- Super Admin: pairs of landlord accounts that may belong to the same person
+create or replace function public.admin_duplicates()
+returns table (landlord_id bigint, other_id bigint, reasons text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_super() then raise exception 'Super Admin only.'; end if;
+  return query
+  with norm as (
+    select l.id,
+      (select case when length(d) >= 10 then right(d, 10) end from (select regexp_replace(coalesce(l.contact_phone,''), '\D', '', 'g') d) x) as ph1,
+      (select case when length(d) >= 10 then right(d, 10) end from (select regexp_replace(coalesce(p.phone,''), '\D', '', 'g') d) x) as ph2,
+      nullif(regexp_replace(lower(l.business_name), '[^a-z0-9]', '', 'g'), 'myrentals') as biz
+    from public.landlords l left join public.profiles p on p.id = l.owner_id
+  ), pairs as (
+    select a.landlord_id as x, b.landlord_id as y, 'same device'::text as r
+    from public.landlord_devices a join public.landlord_devices b on a.device_id = b.device_id and a.landlord_id <> b.landlord_id
+    union all
+    select a.id, b.id, 'same mobile number' from norm a join norm b on a.id <> b.id
+      and (a.ph1 in (b.ph1, b.ph2) or a.ph2 in (b.ph1, b.ph2))
+    union all
+    select a.landlord_id, b.landlord_id, 'same payment sender'
+    from public.payments a join public.payments b on a.landlord_id <> b.landlord_id
+      and length(trim(coalesce(a.sender_name,''))) > 3
+      and lower(regexp_replace(trim(a.sender_name), '\s+', ' ', 'g')) = lower(regexp_replace(trim(b.sender_name), '\s+', ' ', 'g'))
+    union all
+    select a.id, b.id, 'same business name' from norm a join norm b on a.id <> b.id and length(a.biz) >= 4 and a.biz = b.biz
+  )
+  select x, y, string_agg(distinct r, ', ' order by r) from pairs group by x, y;
+end;
+$$;
+
 -- Super Admin: one row per landlord with counts
+drop function if exists public.admin_overview();
 create or replace function public.admin_overview()
 returns table (
   landlord_id bigint, business_name text, owner_username text, owner_name text, contact_phone text,
   plan text, billing_cycle text, expires_at timestamptz, is_disabled boolean, active boolean,
-  units bigint, tenants bigint, readings bigint, created_at timestamptz
+  units bigint, tenants bigint, readings bigint, created_at timestamptz, owner_email text, setup_done boolean
 ) language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_super() then raise exception 'Super Admin only.'; end if;
@@ -762,7 +855,7 @@ begin
          (select count(*) from public.units u where u.landlord_id = l.id),
          (select count(*) from public.profiles t where t.landlord_id = l.id and t.role = 'tenant'),
          (select count(*) from public.bills r where r.landlord_id = l.id),
-         l.created_at
+         l.created_at, p.email, l.setup_done
   from public.landlords l left join public.profiles p on p.id = l.owner_id
   order by l.created_at desc;
 end;
@@ -833,6 +926,7 @@ alter table public.bills              enable row level security;
 alter table public.bill_payments      enable row level security;
 alter table public.payments           enable row level security;
 alter table public.discounts          enable row level security;
+alter table public.landlord_devices   enable row level security;
 alter table public.notifications      enable row level security;
 alter table public.push_subscriptions enable row level security;
 
@@ -986,6 +1080,7 @@ grant usage on schema public to anon, authenticated, service_role;
 grant all on all tables    in schema public to service_role;
 grant all on all sequences in schema public to service_role;
 grant usage, select on all sequences in schema public to authenticated;
+revoke all on public.landlord_devices from anon, authenticated;
 
 grant select on public.plans to anon, authenticated;
 grant select on public.app_settings to authenticated;
@@ -1013,7 +1108,9 @@ grant execute on function
   public.submit_payment(text, text, text, text, text), public.quote_price(text, text, bigint),
   public.approve_payment(bigint), public.reject_payment(bigint, text),
   public.admin_set_subscription(bigint, text, text, timestamptz, boolean),
-  public.admin_overview(), public.admin_delete_landlord(bigint)
+  public.admin_overview(), public.admin_delete_landlord(bigint),
+  public.record_device(text, text), public.finish_landlord_setup(text, text, text, boolean, boolean, boolean, text),
+  public.admin_duplicates()
 to authenticated;
 grant execute on function public.username_available(text) to anon, authenticated;
 grant execute on function public.welcome_offer() to anon, authenticated;

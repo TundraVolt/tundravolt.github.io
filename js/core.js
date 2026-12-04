@@ -100,6 +100,13 @@ const FALLBACK_PLANS = [
 ];
 
 let me = null;            // logged-in profile
+let authUser = null;      // Supabase auth user (provider info)
+// A random ID remembered on this phone/computer (helps the Super Admin spot duplicate landlord accounts)
+const DEVICE_ID = (()=>{ try{ let d=localStorage.getItem('th_device');
+  if(!d){ d=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2)); localStorage.setItem('th_device',d); }
+  return d; }catch(e){ return null; } })();
+const isGoogleUser = () => (authUser?.identities||[]).some(i=>i.provider==='google') || authUser?.app_metadata?.provider==='google';
+const hasPassword  = () => (authUser?.identities||[]).some(i=>i.provider==='email') || (authUser?.app_metadata?.provider||'email')==='email';
 let tab = 'home';
 const S = { plans:FALLBACK_PLANS, settings:{}, landlord:null, units:[], bills:[], billPays:[], mainBills:[],
             tenants:[], payments:[], notifications:[], unread:0 };
@@ -194,8 +201,12 @@ async function boot(){
     return;
   }
   loadPlans();
+  const qs=new URLSearchParams(location.search + '&' + location.hash.replace(/^#/,''));
+  if(qs.get('error_description')){ toast('Sign-in: '+qs.get('error_description').replace(/\+/g,' '),'bad'); history.replaceState(null,'',location.pathname); }
   const { data:{ session } } = await sb.auth.getSession();
   if(!session) return renderLanding();
+  authUser = session.user;
+  if(/access_token|refresh_token|code=/.test(location.hash+location.search)) history.replaceState(null,'',location.pathname);
   const { data:prof, error } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
   if(error || !prof){
     app.innerHTML = `<div class="login"><div class="card" style="text-align:center"><div class="logo">${logoSVG(72)}</div><h2>Account problem</h2>
@@ -204,6 +215,7 @@ async function boot(){
     return;
   }
   me = prof;
+  if(me.role==='landlord' && DEVICE_ID) sb.rpc('record_device',{ p_device:DEVICE_ID, p_agent:navigator.userAgent }).then(()=>{});
   const h = location.hash.replace('#','');
   tab = me.role==='super_admin' ? (['home','payments','landlords','promos','settings'].includes(h)?h:'home')
       : me.role==='landlord'    ? (['home','add','bills','units','plan','settings'].includes(h)?h:'home') : 'home';
@@ -296,72 +308,58 @@ function renderLanding(){
   loadWelcome();
 }
 
+const GOOGLE_SVG = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
+async function googleSignIn(){
+  const { error } = await sb.auth.signInWithOAuth({ provider:'google',
+    options:{ redirectTo: location.origin + location.pathname, queryParams:{ prompt:'select_account' } } });
+  if(error) toast('Google sign-in is not available yet: '+error.message,'bad');
+}
 function renderAuth(mode='login'){
   document.body.classList.remove('has-nav');
+  const gbtn = label => `<button type="button" class="btn big google-btn full" onclick="googleSignIn()">${GOOGLE_SVG}<span>${label}</span></button>`;
   app.innerHTML = `<div class="login"><div class="card">
     <div class="logo">${logoSVG(80)}</div><h1 style="text-align:center">${wordmark()}</h1>
     <div class="tabs2"><button class="${mode==='login'?'on':''}" onclick="renderAuth('login')">Log in</button>
       <button class="${mode==='signup'?'on':''}" onclick="renderAuth('signup')">Landlord sign-up</button></div>
     ${mode==='login' ? `
+    ${gbtn('Landlords: continue with Google')}
+    <div class="or"><span>or log in with username</span></div>
     <form id="authForm" class="form">
       <label>Username<input name="u" autocomplete="username" autocapitalize="none" required></label>
       <label>Password<input name="p" type="password" autocomplete="current-password" required></label>
       <div class="err" id="authErr"></div>
-      <button class="btn big" id="authBtn">Log in</button>
-      <small class="muted" style="text-align:center">Tenant? Your landlord creates your login.<br>Forgot your password? Landlords: contact ${esc(SUPPORT_CONTACT)}. Tenants: ask your landlord.</small>
+      <button class="btn big ghost" id="authBtn">Log in</button>
+      <small class="muted" style="text-align:center">Tenants: use the username and password from your landlord.<br>Forgot your password? Tenants: ask your landlord. Landlords with a username: contact ${esc(SUPPORT_CONTACT)}.</small>
     </form>` : `
-    <form id="authForm" class="form">
-      <label>Business / property name<input name="business_name" required placeholder="e.g. Santos Apartments"></label>
-      <label>Your full name<input name="full_name" required></label>
-      <label>Mobile number<input name="phone" inputmode="tel" placeholder="09XX XXX XXXX"></label>
-      <div class="two">
-        <label>Username<input name="username" required autocapitalize="none" placeholder="3–20 letters/numbers"></label>
-        <label>Password<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
-      </div>
-      <fieldset><legend>What do you bill your tenants for?</legend>
-        <label class="toggle"><span>⚡ Electricity</span><input type="checkbox" name="en_e" checked></label>
-        <label class="toggle"><span>💧 Water</span><input type="checkbox" name="en_w"></label>
-        <label class="toggle"><span>🏠 Rent</span><input type="checkbox" name="en_r"></label>
-        <small class="muted">You can change this anytime in Settings.</small>
-      </fieldset>
-      <div class="err" id="authErr"></div>
-      <button class="btn big" id="authBtn">Create my free account</button>
-      <small class="muted" style="text-align:center">Starts on the Free plan (2 units, all features). Upgrade anytime.</small>
-    </form>`}
+    <div class="form">
+      <p class="muted" style="margin:0;text-align:center">Create your landlord account with your Google account. It's free and takes a minute: no password to remember.</p>
+      ${gbtn('Sign up with Google')}
+      <small class="muted" style="text-align:center">Starts on the Free plan (2 units, all features). After signing in, you'll enter your business name, mobile number and what you bill for.<br><br>One Google account = one landlord account.</small>
+      <small class="muted" style="text-align:center">Tenant? You don't sign up here. Your landlord creates your login.</small>
+    </div>`}
     <button class="btn ghost full" style="margin-top:10px" onclick="renderLanding()">← Back</button>
     </div><p class="credit">${CREDIT}</p></div>`;
+  if(mode!=='login') return;
   const f=document.getElementById('authForm'), err=document.getElementById('authErr'), btn=document.getElementById('authBtn');
   f.onsubmit = async e=>{
     e.preventDefault(); err.textContent='';
-    if(mode==='login'){
-      busy(btn,true,'Logging in…');
-      const { error } = await sb.auth.signInWithPassword({ email: toEmail(f.u.value.trim().toLowerCase()), password: f.p.value });
-      if(error){
-        const m=(error.message||'').toLowerCase();
-        err.textContent = m.includes('invalid login') ? 'Wrong username or password.'
-          : m.includes('not confirmed') ? 'Account not confirmed yet. Please contact support.'
-          : m.includes('fetch')||m.includes('network') ? 'Cannot reach the server. Check your internet.' : error.message;
-        return busy(btn,false,'Log in');
-      }
-      return boot();
+    busy(btn,true,'Logging in…');
+    const { error } = await sb.auth.signInWithPassword({ email: toEmail(f.u.value.trim().toLowerCase()), password: f.p.value });
+    if(error){
+      const m=(error.message||'').toLowerCase();
+      err.textContent = m.includes('invalid login') ? 'Wrong username or password.'
+        : m.includes('not confirmed') ? 'Account not confirmed yet. Please contact support.'
+        : m.includes('fetch')||m.includes('network') ? 'Cannot reach the server. Check your internet.' : error.message;
+      return busy(btn,false,'Log in');
     }
-    const username=f.username.value.trim().toLowerCase();
-    if(!usernameOk(username)){ err.textContent='Username: 3–20 letters, numbers, dot, dash or underscore. No spaces.'; return; }
-    if(!f.en_e.checked && !f.en_w.checked && !f.en_r.checked){ err.textContent='Choose at least one: electricity, water or rent.'; return; }
-    busy(btn,true,'Creating…');
-    const { data:free } = await sb.rpc('username_available',{ u:username });
-    if(free===false){ err.textContent='That username is already taken.'; return busy(btn,false,'Create my free account'); }
-    const { data, error } = await sb.auth.signUp({ email:toEmail(username), password:f.password.value,
-      options:{ data:{ signup_type:'landlord', username, full_name:f.full_name.value.trim(), phone:f.phone.value.trim(),
-        business_name:f.business_name.value.trim(),
-        enable_electric:f.en_e.checked, enable_water:f.en_w.checked, enable_rent:f.en_r.checked } } });
-    if(error){ err.textContent=signUpError(error); return busy(btn,false,'Create my free account'); }
-    if(!data.session){ err.textContent='Account created, but email confirmation is ON in Supabase. Turn it off (see README), then log in.'; return busy(btn,false,'Create my free account'); }
-    toast('Welcome to '+APP_NAME+'! 🎉');
-    history.replaceState(null,'','#units'); boot();
+    boot();
   };
 }
 
+async function linkGoogle(){
+  const { error } = await sb.auth.linkIdentity({ provider:'google', options:{ redirectTo: location.origin + location.pathname } });
+  if(error) toast(/manual linking/i.test(error.message)?'Linking Google is not turned on yet. Please contact support.':error.message,'bad');
+}
 async function logout(){ closeModal(); await sb.auth.signOut(); me=null; location.hash=''; renderLanding(); }
 
 /* =====================================================================
@@ -379,10 +377,12 @@ function shell(content, subtitle, navItems){
 function openAccountMenu(){
   const roleName = {super_admin:'Super Admin', landlord:'Landlord', tenant:'Tenant (view only)'}[me.role];
   openModal(`<h3>👤 ${esc(me.full_name||me.username)}</h3><small class="muted">@${esc(me.username)} · ${roleName}</small>
-    <form id="pwForm" class="form" style="margin-top:14px">
+    ${authUser?.email&&isGoogleUser()?`<p class="muted" style="margin:8px 0 0">${GOOGLE_SVG} Signed in with Google · ${esc(authUser.email)}</p>`:''}
+    ${hasPassword()?`<form id="pwForm" class="form" style="margin-top:14px">
       <label>New password<input type="password" name="pw" minlength="6" required autocomplete="new-password"></label>
       <button class="btn">🔑 Change password</button>
-    </form>
+    </form>`:''}
+    ${me.role==='landlord'&&!isGoogleUser()?`<button class="btn ghost" onclick="linkGoogle()">${GOOGLE_SVG} Link my Google account</button>`:''}
     ${me.role==='landlord'?`<button class="btn ghost" onclick="closeModal();setTab('settings')">⚙️ Billing &amp; business settings</button>
       <button class="btn ghost" onclick="closeModal();setTab('plan')">💳 My plan</button>`:''}
     ${isStandalone()?'':`<button class="btn" onclick="installApp()">📲 Install ${APP_NAME} app</button>`}
@@ -390,7 +390,7 @@ function openAccountMenu(){
     <button class="btn ghost" onclick="refreshAll()">🔄 Refresh data</button>
     <button class="btn danger" onclick="logout()">🚪 Log out</button>
     <button class="btn ghost" onclick="closeModal()">Close</button>`);
-  document.getElementById('pwForm').onsubmit = async e=>{
+  const pw=document.getElementById('pwForm'); if(pw) pw.onsubmit = async e=>{
     e.preventDefault();
     const { error } = await sb.auth.updateUser({ password: e.target.pw.value });
     if(error) return toast(error.message,'bad');

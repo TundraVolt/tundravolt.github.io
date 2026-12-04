@@ -215,3 +215,9 @@ table.tbl th{color:var(--muted);font-weight:600}
 
 .plan .was{font-size:1.35rem;font-weight:600;color:var(--muted);text-decoration:line-through;text-decoration-color:var(--bad);text-decoration-thickness:2px;margin-top:2px}
 .disc-tag{align-self:flex-start;background:#0f3b23;color:var(--ok);font-size:.75rem;font-weight:800;padding:5px 10px;border-radius:999px;letter-spacing:.03em}
+
+.google-btn{background:#fff!important;color:#1f1f1f!important;display:flex!important;align-items:center;justify-content:center;gap:12px;border:1px solid #dadce0}
+.google-btn svg{flex:none}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.85rem;margin:16px 0 6px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.google-btn span{color:#1f1f1f;font-weight:700}

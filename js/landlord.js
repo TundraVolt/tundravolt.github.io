@@ -68,11 +68,47 @@ function renderLandlord(){
     app.innerHTML = shell(`<div class="card"><h3>Account problem</h3><p class="muted">No landlord account found for this login. Contact ${esc(SUPPORT_CONTACT)}.</p></div>`, me.username);
     return;
   }
+  if(S.landlord.setup_done===false) return renderSetup();
   const views = { home:viewLHome, add:viewAdd, bills:viewBills, units:viewUnits, plan:viewPlan, settings:viewLSettings };
   const nav = [['home','🏠','Home'],['add','📟','Reading','startAdd(null)'],['bills','📜','Bills'],['units','🚪','Units'],['plan','💳','Plan'],['settings','⚙️','Settings']];
   app.innerHTML = shell(subBanner() + (views[tab]||viewLHome)(), S.landlord.business_name, nav);
   if(tab==='add') bindAdd();
   if(tab==='settings') bindLSettings();
+}
+
+/* ---------- FIRST-TIME SETUP (Google sign-up) ---------- */
+function renderSetup(){
+  document.body.classList.remove('has-nav');
+  app.innerHTML = `<div class="login"><div class="card">
+    <div class="logo">${logoSVG(72)}</div><h2 style="text-align:center">Welcome to ${wordmark()}!</h2>
+    <p class="muted" style="text-align:center;margin-top:0">${authUser?.email?esc(authUser.email)+' · ':''}Just a few details to finish your account.</p>
+    <form id="setupF" class="form">
+      <label>Business / property name<input name="business_name" required placeholder="e.g. Santos Apartments"></label>
+      <label>Your full name<input name="full_name" required value="${esc(me.full_name||'')}"></label>
+      <label>Mobile number<input name="phone" inputmode="tel" required placeholder="09XX XXX XXXX"></label>
+      <fieldset><legend>What do you bill your tenants for?</legend>
+        <label class="toggle"><span>⚡ Electricity</span><input type="checkbox" name="en_e" checked></label>
+        <label class="toggle"><span>💧 Water</span><input type="checkbox" name="en_w"></label>
+        <label class="toggle"><span>🏠 Rent</span><input type="checkbox" name="en_r"></label>
+        <small class="muted">You can change this anytime in Settings.</small>
+      </fieldset>
+      <div class="err" id="setupErr"></div>
+      <button class="btn big" id="setupBtn">Start using ${APP_NAME}</button>
+    </form>
+    <button class="btn ghost full" style="margin-top:10px" onclick="logout()">Log out</button>
+    </div><p class="credit">${CREDIT}</p></div>`;
+  const f=document.getElementById('setupF'), err=document.getElementById('setupErr'), btn=document.getElementById('setupBtn');
+  f.onsubmit = async e=>{
+    e.preventDefault(); err.textContent='';
+    if(!f.en_e.checked && !f.en_w.checked && !f.en_r.checked){ err.textContent='Choose at least one: electricity, water or rent.'; return; }
+    busy(btn,true,'Saving…');
+    const { error } = await sb.rpc('finish_landlord_setup',{ p_business:f.business_name.value.trim(), p_full_name:f.full_name.value.trim(),
+      p_phone:f.phone.value.trim(), p_electric:f.en_e.checked, p_water:f.en_w.checked, p_rent:f.en_r.checked, p_device:DEVICE_ID });
+    if(error){ err.textContent=error.message; return busy(btn,false,'Start using '+APP_NAME); }
+    me.full_name=f.full_name.value.trim(); me.phone=f.phone.value.trim();
+    toast('Welcome to '+APP_NAME+'! 🎉');
+    await loadLandlord(); setTab('units');
+  };
 }
 
 /* ---------- HOME ---------- */

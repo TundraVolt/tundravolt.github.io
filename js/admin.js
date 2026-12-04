@@ -2,18 +2,26 @@
    TUNDRAHOME — SUPER ADMIN pages
    Overview · Payments · Landlords · Settings
    ===================================================================== */
-const A = { landlords:[], payments:[], discounts:[], q:'', filter:'all' };
+const A = { landlords:[], payments:[], discounts:[], dups:[], q:'', filter:'all' };
 
 async function loadAdmin(){
-  const [o,p,d] = await Promise.all([
+  const [o,p,d,dp] = await Promise.all([
     sb.rpc('admin_overview'),
     sb.from('payments').select('*').order('created_at',{ascending:false}).limit(500),
-    sb.from('discounts').select('*').order('created_at',{ascending:false})
+    sb.from('discounts').select('*').order('created_at',{ascending:false}),
+    sb.rpc('admin_duplicates')
   ]);
+  A.dups=dp.data||[];
   A.discounts=d.data||[];
   if(o.error) toast('Load error: '+o.error.message,'bad');
   if(p.error) toast('Load error: '+p.error.message,'bad');
   A.landlords=o.data||[]; A.payments=p.data||[];
+}
+const dupsOf = id => A.dups.filter(d=>d.landlord_id===id);
+function dupWarn(id){
+  const ds=dupsOf(id); if(!ds.length) return '';
+  return `<div class="banner warn" style="margin:10px 0 0"><div><b>⚠️ Possible duplicate account</b><br>
+    ${ds.map(d=>`<small>${esc(lName(d.other_id))}: ${esc(d.reasons)}</small>`).join('<br>')}</div></div>`;
 }
 const lName = id => A.landlords.find(l=>l.landlord_id===id)?.business_name || ('Landlord #'+id);
 const lStatus = l => l.is_disabled ? ['SUSPENDED','bad'] : !l.active ? ['EXPIRED','bad'] : l.plan==='free' ? ['FREE','muted'] : ['ACTIVE','ok'];
@@ -43,7 +51,8 @@ function viewAHome(){
       <div><small>Expired</small><b class="bad">${expired.length}</b></div><div><small>Units managed</small><b>${sum(ls,'units')}</b></div></div>
     <div class="card"><h3>📦 By plan</h3>${byPlan.map(([p,n])=>`<div class="list-item"><span>${esc(p.name)} <small class="muted">(${p.unit_limit} units)</small></span><b>${n}</b></div>`).join('')}
       <div class="list-item"><span class="muted">Tenant logins</span><b>${sum(ls,'tenants')}</b></div>
-      <div class="list-item"><span class="muted">Bills recorded</span><b>${sum(ls,'readings')}</b></div></div>
+      <div class="list-item"><span class="muted">Bills recorded</span><b>${sum(ls,'readings')}</b></div>
+      <div class="list-item"><span class="muted">⚠️ Possible duplicate accounts</span><b class="${A.dups.length?'bad':''}">${new Set(A.dups.map(d=>d.landlord_id)).size}</b></div></div>
     ${soon.length?`<div class="card"><h3>⏰ Ending within 7 days</h3>${soon.map(l=>`<div class="list-item"><div><b>${esc(l.business_name)}</b><br><small class="muted">@${esc(l.owner_username||'')} · ${esc(planOf(l.plan).name)}</small></div><small>${dateLabel(l.expires_at)}</small></div>`).join('')}</div>`:''}
     <div class="card"><h3>🆕 Newest sign-ups</h3>${ls.slice(0,6).map(l=>`<div class="list-item"><div><b>${esc(l.business_name)}</b><br><small class="muted">@${esc(l.owner_username||'')} · ${esc(l.contact_phone||'')}</small></div><small class="muted">${dateLabel(l.created_at)}</small></div>`).join('') || '<p class="muted">No landlords yet.</p>'}</div>`;
 }
@@ -57,6 +66,7 @@ function viewAPayments(){
       ${Number(p.discount_amount)>0?`<div class="list-item"><span class="muted">Price ${peso(p.base_amount)} · 🎁 ${esc(p.discount_label||'Discount')}</span><span class="ok">− ${peso(p.discount_amount)}</span></div>`:''}
       <div class="list-item"><span class="muted">Reference no.</span><b style="font-family:ui-monospace,monospace">${esc(p.ref_no)}</b></div>
       <div class="list-item"><span class="muted">Sender</span><span>${esc(p.sender_name||'—')} ${p.sender_number?'· from '+esc(p.sender_number):''}</span></div>
+      ${dupsOf(p.landlord_id).length?dupWarn(p.landlord_id).replace('Possible duplicate account', 'Possible duplicate account'+(A.discounts.find(x=>x.id===p.discount_id)?.new_users_only?' · this payment uses the NEW-LANDLORD discount':'')):''}
       <small class="muted">Check your bank app for this reference number and amount before approving.</small>
       <div class="row gap" style="margin-top:10px"><button class="btn ok big" onclick="approvePay(${p.id})">✅ Approve</button><button class="btn danger" onclick="rejectPay(${p.id})">❌ Reject</button></div></div>`).join('')
       || '<div class="card muted">Nothing to check. 🎉</div>'}
@@ -90,7 +100,7 @@ function viewALandlords(){
   return `<div class="card"><div class="two">
       <input placeholder="🔍 Search name, username, phone" value="${esc(A.q)}" oninput="A.q=this.value;drawLandlordList()">
       <select onchange="A.filter=this.value;drawLandlordList()">
-        ${[['all','All'],['paid','Paid & active'],['free','Free'],['expired','Expired'],['suspended','Suspended']].map(([k,l])=>`<option value="${k}" ${A.filter===k?'selected':''}>${l}</option>`).join('')}
+        ${[['all','All'],['paid','Paid & active'],['free','Free'],['expired','Expired'],['suspended','Suspended'],['dups','⚠️ Possible duplicates']].map(([k,l])=>`<option value="${k}" ${A.filter===k?'selected':''}>${l}</option>`).join('')}
       </select></div></div><div id="llist"></div>`;
 }
 function drawLandlordList(){
@@ -98,14 +108,15 @@ function drawLandlordList(){
   const q=A.q.trim().toLowerCase();
   const list=A.landlords.filter(l=>{
     const f = A.filter==='all' || (A.filter==='paid'&&l.plan!=='free'&&l.active) || (A.filter==='free'&&l.plan==='free')
-      || (A.filter==='expired'&&l.plan!=='free'&&!l.active&&!l.is_disabled) || (A.filter==='suspended'&&l.is_disabled);
-    return f && (!q || [l.business_name,l.owner_username,l.owner_name,l.contact_phone].some(x=>String(x||'').toLowerCase().includes(q)));
+      || (A.filter==='expired'&&l.plan!=='free'&&!l.active&&!l.is_disabled) || (A.filter==='suspended'&&l.is_disabled) || (A.filter==='dups'&&dupsOf(l.landlord_id).length);
+    return f && (!q || [l.business_name,l.owner_username,l.owner_name,l.contact_phone,l.owner_email].some(x=>String(x||'').toLowerCase().includes(q)));
   });
   box.innerHTML = list.map(l=>{
     const [st,cls]=lStatus(l), pl=planOf(l.plan);
     return `<div class="card"><div class="row between gap"><div class="grow"><h3>${esc(l.business_name)}</h3>
-        <small class="muted">${esc(l.owner_name||'')} · @${esc(l.owner_username||'')}${l.contact_phone?' · '+esc(l.contact_phone):''}</small></div>
+        <small class="muted">${esc(l.owner_name||'')} · @${esc(l.owner_username||'')}${l.contact_phone?' · '+esc(l.contact_phone):''}${l.owner_email?'<br>'+esc(l.owner_email):''}${l.setup_done===false?' · <span class="bad">setup not finished</span>':''}</small></div>
         <span class="badge ${cls}">${st}</span></div>
+      ${dupWarn(l.landlord_id)}
       <div class="stats four"><div><small>Plan</small><b>${esc(pl.name)}</b><small>${l.plan!=='free'?l.billing_cycle:''}</small></div>
         <div><small>Expires</small><b>${l.plan==='free'?'—':dateLabel(l.expires_at)}</b></div>
         <div><small>Units</small><b>${l.units} / ${pl.unit_limit}</b></div><div><small>Tenants · Bills</small><b>${l.tenants} · ${l.readings}</b></div></div>

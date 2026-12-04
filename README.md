@@ -9,7 +9,7 @@ It runs on **GitHub Pages** (website) and a **separate Supabase project** (datab
 | Who | What they can do |
 |---|---|
 | **Super Admin** (you) | Sees all landlords, approves bank transfer payments, gives subscription discounts, sets plans and expiry dates, suspends or deletes accounts, edits the bank account and announcement |
-| **Landlord** | Sees only their own units, tenants and bills. Turns electricity / water / rent on or off, enters readings and main bills, creates monthly rent and fixed-water bills, records full or partial payments, prints slips and statements, creates tenant logins, pays for a plan |
+| **Landlord** | Signs up with Google. Sees only their own units, tenants and bills. Turns electricity / water / rent on or off, enters readings and main bills, creates monthly rent and fixed-water bills, records full or partial payments, prints slips and statements, creates tenant logins, pays for a plan |
 | **Tenant** | View only: their unit's bills (only the types the landlord turned on), total balance, due dates, payments, usage charts, slips and statement of account |
 
 ### Plans
@@ -85,6 +85,33 @@ Repo **Settings → Pages** → Source: *Deploy from a branch* → `main` / `(ro
 Already set up: GitHub pings the project every 3 days. To test it: **Actions → Keep Supabase awake → Run workflow**.
 
 ---
+
+## 🔐 Google sign-in for landlords (required for new landlords)
+New landlords sign up with **Continue with Google**: one Google account = one landlord account. After signing in they enter their business name, mobile number and what they bill for. Tenants still log in with the username and password their landlord creates. Existing username landlords keep working and can link Google in the ☰ menu.
+
+**One-time setup (about 15 minutes):**
+1. Go to **console.cloud.google.com**, then create a project, e.g. `TundraHome`.
+2. **Google Auth Platform → Branding** (or "OAuth consent screen"): App name `TundraHome`, your support email, Audience **External**, then save.
+3. **Audience → Publish app** so anyone can sign in. (In "Testing" mode only the test users you add can sign in.)
+4. **Clients → Create client → Web application**:
+   - Authorized JavaScript origins: `https://tundravolt.github.io`
+   - Authorized redirect URIs: `https://zlngxlravocnkpnzxxzl.supabase.co/auth/v1/callback`
+   - Click **Create** and copy the **Client ID** and **Client secret**.
+5. **Supabase → Authentication → Sign In / Providers → Google**: turn it on, paste the Client ID and Client secret, then Save.
+6. **Supabase → Authentication → URL Configuration**:
+   - Site URL: `https://tundravolt.github.io`
+   - Redirect URLs: add `https://tundravolt.github.io/**`
+7. (Optional) **Supabase → Authentication → Sign In / Providers → "Allow manual linking"**: turn it on so existing username landlords can tap **Link my Google account**.
+8. Keep the **Email** provider ON (with "Confirm email" OFF): tenant logins use it.
+
+### ⚠️ Duplicate-account warnings (Super Admin)
+The Super Admin sees **⚠️ Possible duplicate account** on the Landlords page (filter "⚠️ Possible duplicates") and on pending payments, when two landlord accounts share:
+- the **same device** (the app remembers a random device ID on each phone/computer)
+- the **same mobile number**
+- the **same payment sender name**
+- the **same business name**
+
+If the payment uses the **new-landlord discount**, the warning says so. These are warnings only: you decide whether to approve or reject (with a reason).
 
 ## 🔔 Push notifications (optional)
 In-app notifications (🔔 in the top bar) work right away. Phone push notifications need these steps, the same as the family app:
